@@ -1,0 +1,10 @@
+/.build/
+/2026_실자료_검토용/
+/sources/bin/
+/sources/obj/
+/board-test.log
+*.rbb
+*.sqlite
+*.sqlite-*
+
+/release/
