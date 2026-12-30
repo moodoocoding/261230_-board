@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>연구회 보드 · 교사연구회 운영 프로그램</title>
+<meta name="description" content="교사연구회 회장이 명단, 일정, 예산, 증빙과 12월 보고를 PC 한 대에서 관리하는 Windows 프로그램입니다.">
+<meta property="og:title" content="연구회 보드">
+<meta property="og:description" content="교사연구회의 한 해 살림을 한 화면에서. 계획서부터 12월 정산까지 이어 쓰는 Windows 프로그램.">
+<meta property="og:type" content="website">
+<link rel="icon" href="img/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+<style>
+:root{color-scheme:light;--navy:#12315f;--ink:#14243f;--muted:#51617a;--line:#d9e4f0;--blue:#1c5fc0;--pale:#e8f4ff;--sun:#ffd54a}
+*{box-sizing:border-box;min-width:0}
+html{scroll-behavior:smooth;scroll-padding-top:76px}
+body{margin:0;background:#fff;color:var(--ink);font:400 17px/1.65 "Pretendard Variable",Pretendard,"Malgun Gothic",sans-serif;letter-spacing:-.015em;word-break:keep-all;overflow-x:clip}
+h1,h2,h3,p,ul,ol,dl,dd,figure,fieldset{margin:0;padding:0}
+h1,h2,h3{letter-spacing:-.035em;line-height:1.25}
+h2{font-size:clamp(28px,3.6vw,44px);font-weight:750}
+h3{font-size:22px;font-weight:700}
+img{display:block;max-width:100%;height:auto}
+a{color:inherit}
+a:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid #2977cd;outline-offset:3px}
+.wrap{width:min(1160px,100% - 40px);margin-inline:auto}
+section{padding-block:clamp(64px,9vw,120px)}
+.lead{color:var(--muted);margin-top:14px;max-width:42em}
+
+header{position:sticky;top:0;z-index:5;background:#fff;box-shadow:0 1px #12315f1a}
+header .wrap{display:flex;align-items:center;gap:28px;height:64px}
+.brand{display:flex;align-items:center;gap:10px;font-weight:750;font-size:19px;text-decoration:none;margin-right:auto;white-space:nowrap}
+nav{display:flex;gap:24px}
+nav a{text-decoration:none;font-size:16px;color:var(--muted);padding:10px 0}
+nav a:hover{color:var(--ink)}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:52px;padding:0 26px;border-radius:12px;font-weight:700;text-decoration:none;background:var(--navy);color:#fff}
+.btn:hover{background:var(--blue)}
+.btn.sub{background:#fff;color:var(--navy)}
+.btn.sub:hover{background:var(--pale)}
+header .btn{min-height:44px;padding:0 18px;font-size:16px}
+
+.hero{background:linear-gradient(var(--pale) calc(100% - 150px),#fff 0);text-align:center;padding:0;position:relative;isolation:isolate}
+.hero .wrap{padding-top:clamp(48px,7vw,92px)}
+.hero h1{font-size:clamp(38px,5.6vw,68px);font-weight:800;line-height:1.14}
+.hero p{color:#23416e;font-size:clamp(17px,1.6vw,20px);margin:20px auto 0;max-width:27em;text-wrap:balance}
+.go{display:flex;justify-content:center;flex-wrap:wrap;gap:12px;margin-top:30px}
+.hero small{display:block;margin-top:14px;font-size:15px;color:#23416e}
+.shot{border-radius:14px;overflow:hidden;border:1px solid #cbdcee;background:#fff;box-shadow:0 24px 60px -18px #12315f59}
+.hero .shot{margin-top:clamp(48px,6vw,84px)}
+.note{font-size:15px;color:var(--muted);margin-top:14px}
+
+.steps{list-style:none;display:grid;gap:clamp(64px,9vw,112px);margin-top:clamp(44px,6vw,72px)}
+.steps li{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,8fr);gap:clamp(28px,5vw,72px);align-items:center}
+.steps li:nth-child(even)>div{order:2}
+.steps li:nth-child(even){grid-template-columns:minmax(0,8fr) minmax(0,5fr)}
+.when{font-weight:700;color:var(--blue)}
+.steps h3{font-size:clamp(24px,2.5vw,32px);margin:6px 0 14px}
+.steps p{color:var(--muted)}
+.steps ul{margin-top:16px;padding-left:1.1em}
+.steps ul li{display:list-item;padding-block:3px}
+.steps ul li::marker{color:var(--blue)}
+
+.try{background:var(--pale)}
+.lab{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);margin-top:40px;background:#fff;border-radius:18px;overflow:hidden}
+.lab>*{padding:clamp(22px,3.4vw,40px)}
+.lab .out{background:var(--navy);color:#fff}
+fieldset{border:0}
+fieldset+fieldset{margin-top:28px}
+legend{font-weight:700;padding:0;margin-bottom:12px}
+.pick{display:flex;flex-wrap:wrap;gap:8px}
+.pick label{position:relative;cursor:pointer}
+.pick input{position:absolute;opacity:0;inset:0;width:100%;height:100%;margin:0;cursor:pointer}
+.pick span{display:flex;align-items:center;min-height:44px;padding:0 17px;border:1px solid #c3d3e5;border-radius:10px;font-size:16px}
+.pick input:checked+span{background:var(--blue);border-color:var(--blue);color:#fff;font-weight:650}
+.pick input:focus-visible+span{outline:3px solid #2977cd;outline-offset:2px}
+#docs label{display:flex;align-items:center;gap:14px;min-height:54px;border-top:1px solid #42639a;cursor:pointer}
+#docs input{width:22px;height:22px;accent-color:var(--sun);flex:none}
+#docs em{margin-left:auto;font-style:normal;font-size:15px;color:var(--sun)}
+#docs input:checked~em{color:#bcd6f7}
+#state{margin-top:22px;padding:16px 18px;border-radius:10px;background:var(--sun);color:var(--ink);font-weight:700}
+#state.ok{background:#fff;color:var(--navy)}
+
+.files{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));margin-top:44px;border-top:2px solid var(--ink)}
+.files div{padding:24px 22px 0 0}
+.files dt{font-size:22px;font-weight:750}
+.files dt span{display:block;color:var(--blue);font-size:16px}
+.files dd{color:var(--muted);margin-top:8px;font-size:16px}
+
+.local{background:var(--navy);color:#fff}
+.local .wrap{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(32px,6vw,88px)}
+.local .lead{color:#d3e4fb}
+.local dl{border-top:1px solid #42639a}
+.local dl div{padding:18px 0;border-bottom:1px solid #42639a}
+.local dt{font-weight:700;font-size:19px}
+.local dd{color:#d3e4fb;margin-top:3px}
+
+.start ol{margin-top:36px;padding:0;list-style:none;counter-reset:n;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:32px}
+.start ol li{counter-increment:n}
+.start ol li:before{content:counter(n);display:block;font-size:44px;font-weight:800;line-height:1;color:var(--blue);margin-bottom:14px}
+.start ol p{color:var(--muted);margin-top:6px}
+.faq{margin-top:64px;border-top:2px solid var(--ink)}
+details{border-bottom:1px solid var(--line)}
+summary{cursor:pointer;font-weight:700;font-size:18px;padding:18px 0}
+details p{color:var(--muted);padding:0 0 20px;max-width:46em}
+
+.end{background:var(--sun);text-align:center}
+footer{padding:28px 0 40px;font-size:15px;color:var(--muted)}
+footer .wrap{display:flex;flex-wrap:wrap;gap:8px 24px}
+footer span{margin-right:auto}
+
+@media(max-width:860px){
+ nav{display:none}
+ .steps li,.steps li:nth-child(even),.lab,.local .wrap{grid-template-columns:minmax(0,1fr)}
+ .steps li:nth-child(even)>div{order:0}
+ .files{grid-template-columns:repeat(2,minmax(0,1fr));row-gap:12px}
+ .start ol{grid-template-columns:minmax(0,1fr)}
+}
+@media(max-width:480px){.go .btn{width:100%}.files{grid-template-columns:minmax(0,1fr)}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+ <a class="brand" href="#top"><img src="img/mark.svg" width="34" height="34" alt="">연구회 보드</a>
+ <nav aria-label="주요 메뉴"><a href="#year">한 해 흐름</a><a href="#try">증빙 체험</a><a href="#files">12월 서류</a><a href="#start">시작하기</a></nav>
+ <a class="btn" href="https://github.com/moodoocoding/261230_-board/releases/latest">다운로드</a>
+</div></header>
+
+<main id="top">
+<div class="hero">
+ <div class="wrap">
+  <h1>연구회 한 해 살림을<br>한 화면에서</h1>
+  <p>계획서에서 읽은 명단과 예산이 일정, 지출, 증빙을 거쳐 12월 정산서까지 이어집니다. 교사연구회 회장을 위한 Windows 프로그램입니다.</p>
+  <div class="go"><a class="btn" href="https://github.com/moodoocoding/261230_-board/releases/latest">Windows용 내려받기</a><a class="btn sub" href="#try">증빙 확인 체험하기</a></div>
+  <small>무료 · Windows 64비트 · 회원가입 없음</small>
+  <div class="shot"><img src="img/home.webp" width="2049" height="1290" alt="연구회 보드 홈 화면. 오늘 마감할 일, 예산 집행률, 결과물 수합률, 할 일과 월간 일정이 보인다."></div>
+  <p class="note" style="color:var(--muted);font-size:15px;margin-top:14px">화면 속 연구회와 이름, 금액은 모두 가상입니다.</p>
+ </div>
+</div>
+
+<section id="year"><div class="wrap">
+ <h2>선정된 날부터 12월 제출까지</h2>
+ <p class="lead">앞 단계에서 적은 내용을 다음 단계가 이어 받습니다. 같은 이름과 날짜, 금액을 다시 적는 일이 줄어듭니다.</p>
+ <ol class="steps">
+  <li><div><p class="when">선정 직후</p><h3>계획서를 넣으면 명단과 예산이 채워집니다</h3><p>한글 계획서와 엑셀 명단의 표를 읽어 회원, 예산 항목, 일정 후보를 제안합니다. 확인하고 고친 뒤 시작하세요.</p><ul><li>HWP · HWPX · XLS · XLSX</li><li>도중에 닫아도 멈춘 단계부터 이어서</li></ul></div><figure class="shot"><img loading="lazy" src="img/setup.webp" width="1359" height="1062" alt="첫 설정 화면. 연구회 정보, 회원 명단, 연구 예산, 확인·시작의 네 단계로 나뉜다."></figure></li>
+  <li><div><p class="when">활동하는 동안</p><h3>항목마다 얼마 남았는지 바로 보입니다</h3><p>편성액을 표에서 고치고, 해당 줄에서 바로 지출을 등록합니다. 편성액을 넘긴 항목은 붉게 표시됩니다.</p><ul><li>일정을 고르면 지출명과 날짜를 이어서 입력</li><li>통장 거래표를 붙여 넣어 한꺼번에 등록</li></ul></div><figure class="shot"><img loading="lazy" src="img/money.webp" width="2049" height="1290" alt="예산 현황 화면. 항목별 편성액, 집행액, 가용 잔액과 집행률이 표로 보인다."></figure></li>
+  <li><div><p class="when">결제할 때마다</p><h3>빠진 서류가 어느 칸인지 보입니다</h3><p>지출마다 내부기안, 영수증, 등록부, 수령부를 한 줄로 확인합니다. 비어 있는 칸을 누르면 그 자리에서 등록합니다.</p><ul><li>결제 한 건마다 사전 내부기안 확인</li><li>PDF 한 개에 담긴 여러 영수증은 쪽별로 연결</li></ul></div><figure class="shot"><img loading="lazy" src="img/proof.webp" width="2049" height="1290" alt="증빙자료 화면. 지출마다 필요한 서류의 완료, 검토, 등록 필요 상태가 표로 보인다."></figure></li>
+  <li><div><p class="when">12월</p><h3>제출 전에 남은 일을 목록으로 받습니다</h3><p>정산 대조, 증빙 편철, 결과보고, 제출 보관의 네 단계로 마감합니다. 남은 항목을 누르면 고칠 화면이 열립니다.</p><ul><li>통장 거래와 장부 대조</li><li>확인이 남아 있으면 검토용으로만 저장</li></ul></div><figure class="shot"><img loading="lazy" src="img/reports.webp" width="1539" height="1200" alt="12월 보고·마감 화면. 지원금과 순지출, 잔액 아래에 제출 전 확인할 항목이 나열된다."></figure></li>
+ </ol>
+</div></section>
+
+<section id="try" class="try"><div class="wrap">
+ <h2>이 지출에는 어떤 서류가 필요할까요?</h2>
+ <p class="lead">지출 유형과 지급 방법을 고르고, 가지고 있는 서류에 표시해 보세요. 프로그램이 쓰는 확인 기준과 같습니다.</p>
+ <div class="lab">
+  <form id="kind">
+   <fieldset><legend>무엇에 썼나요?</legend><div class="pick" id="types"></div></fieldset>
+   <fieldset><legend>어떻게 냈나요?</legend><div class="pick" id="pays"></div></fieldset>
+  </form>
+  <div class="out"><h3>확인할 서류</h3><div id="docs" style="margin-top:18px"></div><p id="state" role="status"></p></div>
+ </div>
+ <p class="note">2026년 운영 사례를 바탕으로 한 기준입니다. 실제 제출 서류는 소속 기관의 안내를 따르세요.</p>
+</div></section>
+
+<section id="files"><div class="wrap">
+ <h2>기록한 내용이 12월 서류가 됩니다</h2>
+ <dl class="files">
+  <div><dt>결과보고서<span>Word 문서</span></dt><dd>명단, 활동, 결과물과 고른 사진을 담아 직접 다듬을 수 있는 원고로 만듭니다.</dd></div>
+  <div><dt>정산서<span>Excel 문서</span></dt><dd>지출을 세목별로 나눠 정산 서식의 집행내역에 채웁니다.</dd></div>
+  <div><dt>증빙 모음<span>PDF 문서</span></dt><dd>서명본, 거래내역, 영수증, 수령부를 제출 순서대로 한 파일에 묶습니다.</dd></div>
+  <div><dt>제출 꾸러미<span>ZIP 파일</span></dt><dd>세 서류를 한 번에 저장합니다. 검토용과 제출 준비용을 구분합니다.</dd></div>
+ </dl>
+</div></section>
+
+<section class="local"><div class="wrap">
+ <div><h2>회원 정보와 영수증은 내 PC에 둡니다</h2><p class="lead">서버도 계정도 없습니다. 기록과 첨부 파일은 프로그램을 쓰는 Windows 계정에 저장됩니다.</p></div>
+ <dl>
+  <div><dt>인터넷 없이 기록</dt><dd>명단, 지출, 첨부를 외부로 보내지 않습니다.</dd></div>
+  <div><dt>암호를 건 백업</dt><dd>전체 기록과 첨부를 파일 하나로 옮기고 복원합니다.</dd></div>
+  <div><dt>공개본은 따로</dt><dd>탑재용 PDF는 공개할 본문과 사진을 직접 골라 만듭니다.</dd></div>
+ </dl>
+</div></section>
+
+<section id="start" class="start"><div class="wrap">
+ <h2>내려받아 바로 시작하세요</h2>
+ <ol>
+  <li><h3>EXE 파일 받기</h3><p>다운로드 페이지의 Assets에서 연구회 보드 실행 파일을 받습니다. 설치 과정은 없습니다.</p></li>
+  <li><h3>실행하기</h3><p>Windows 보호 화면이 나오면 받은 곳을 확인한 뒤 ‘추가 정보’에서 실행을 고릅니다.</p></li>
+  <li><h3>계획서 넣기</h3><p>계획서와 명단 파일을 고르고, 읽어 온 내용을 네 단계로 확인합니다.</p></li>
+ </ol>
+ <div class="faq">
+  <details><summary>Windows 보호 화면은 왜 나오나요?</summary><p>실행 파일에 유료 코드 서명이 없어 나올 수 있습니다. 이 페이지에서 연결한 GitHub 저장소에서 받은 파일인지 먼저 확인하세요. 학교 PC는 보안 정책 때문에 실행이 막힐 수 있습니다.</p></details>
+  <details><summary>어떤 PC에서 쓸 수 있나요?</summary><p>64비트 Windows와 Microsoft Edge WebView2 Runtime이 필요합니다. Mac과 휴대전화는 지원하지 않습니다.</p></details>
+  <details><summary>영수증 글자를 자동으로 읽나요?</summary><p>아니요. 영수증 사진과 스캔한 통장은 보관하고 연결할 수 있지만 금액은 직접 입력하거나 거래표를 붙여 넣어야 합니다.</p></details>
+  <details><summary>기안이나 공문 발송도 되나요?</summary><p>전자결재 시스템과는 연결되지 않습니다. 결재와 발송은 평소 쓰는 시스템에서 하고, 문서 번호와 결재일을 기록합니다.</p></details>
+  <details><summary>우리 지역 정산 서식에도 맞나요?</summary><p>내장된 정산서는 충청북도교육연구정보원의 2026년 교육연구회 서식을 기준으로 합니다. 다른 지역이나 연도는 서식이 다를 수 있으니 제출 전에 대조하세요.</p></details>
+ </div>
+</div></section>
+
+<section class="end"><div class="wrap">
+ <h2>올해 연구회 기록을 시작해 보세요</h2>
+ <div class="go"><a class="btn" href="https://github.com/moodoocoding/261230_-board/releases/latest">Windows용 내려받기</a><a class="btn sub" href="https://github.com/moodoocoding/261230_-board">소스 코드 보기</a></div>
+</div></section>
+</main>
+
+<footer><div class="wrap"><span>연구회 보드 · moodoocoding</span><a href="https://github.com/moodoocoding/261230_-board/blob/main/LICENSE">MIT 라이선스</a><a href="https://github.com/moodoocoding/261230_-board/issues">문의와 오류 제보</a></div></footer>
+
+<script>
+{
+ // 앱의 requirementsFor()와 같은 기준
+ const extra={'협의회':['등록부'],'도서 구입':['도서수령부'],'물품 구입':['물품수령부'],'강사비':['등록부','강사카드','교안'],'AI·서비스':[]}
+ const $=id=>document.getElementById(id)
+ const radios=(name,list)=>list.map((v,i)=>`<label><input type="radio" name="${name}" value="${v}"${i?'':' checked'}><span>${v}</span></label>`).join('')
+ $('types').innerHTML=radios('type',Object.keys(extra))
+ $('pays').innerHTML=radios('pay',['카드','계좌이체'])
+ const status=()=>{
+  const all=[...$('docs').querySelectorAll('input')],left=all.filter(x=>!x.checked)
+  for(const x of all)x.parentNode.lastElementChild.textContent=x.checked?'완료':'필요'
+  $('state').className=left.length?'':'ok'
+  $('state').textContent=left.length?`보완 ${left.length}건 · ${left.map(x=>x.value).join(', ')}`:'완료 · 필요한 서류를 모두 갖췄습니다'
+ }
+ const draw=()=>{
+  const f=new FormData($('kind'))
+  const list=['사전 내부기안',f.get('pay')==='카드'?'영수증':'이체확인증',...extra[f.get('type')]]
+  $('docs').innerHTML=list.map((v,i)=>`<label><input type="checkbox" value="${v}"${i?'':' checked'}><span>${v}</span><em></em></label>`).join('')
+  status()
+ }
+ $('kind').onchange=draw
+ $('docs').onchange=status
+ draw()
+}
+</script>
+</body>
+</html>
