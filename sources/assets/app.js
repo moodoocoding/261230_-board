@@ -75,7 +75,7 @@ function bind(reset=false){
  if(!events.length)tasks.push({name:'첫 제출 기한 등록',kind:'events',date:group.start,auto:true,setup:'add:events'})
  deadlines=[...events.filter(e=>e.status!=='취소'),...tasks.filter(t=>!t.done&&!t.setup&&t.kind!=='proof')]
  db={plan:plans,members,events,work:works,money:expenses,proof:expenses,task:tasks}
- if(reset){evidenceView={status:'',kind:'',query:''};resetJournal();sheetFocus='';chooseDay(annualDay());filter='';view='home';taskFilter='open';receipt=0}
+ if(reset){homeTab='first';evidenceView={status:'',kind:'',query:''};resetJournal();sheetFocus='';chooseDay(annualDay());filter='';view='home';taskFilter='open';receipt=0}
 }
 let writes=Promise.resolve()
 function persist(){
@@ -90,7 +90,16 @@ async function commit(msg='저장했습니다.',next){
  try{await persist()}
  catch(e){root=await rpc('load');bind(true);end();if(year)render();else setup(0);alert('저장하지 못했습니다. 이전 기록을 다시 열었습니다. '+e.message);return}
  finally{document.body.inert=false}
- end();if(next)next();else render();notify(msg)
+ const back=(focusBefore||document.activeElement)?.closest('.homePage [data-act]')?.dataset.act
+ end()
+ if(!next||view==='home')render()
+ if(next)next()
+ notify(msg)
+ if(back&&!m.open&&view==='home'){
+  const target=[...document.querySelectorAll('.homePage [data-act]')].find(b=>b.dataset.act===back)
+  const fallback=$('#homeChoice')?.offsetWidth?$('#homeChoice'):$('#homeTabs [aria-selected=true]')
+  ;(target||fallback)?.focus({preventScroll:true})
+ }
 }
 function logChange(type,text,record=null){
  historyLog.unshift({at:today()+' '+new Date().toTimeString().slice(0,5),type,text,record})
@@ -106,7 +115,7 @@ function btn(act,t,style='btn'){return `<button type="button" data-act="${act}" 
 function extra(k){
  const menu={
  members:[['memberMatrix','회원별 활동표'],...(planTables().length?[['fromPlan:members','계획서 명단 가져오기']]:[]),['importPeople','파일로 추가'],...(year.undoRoster?[['undoRoster','가져오기 되돌리기']]:[]),['roster',year.rosterDate?'확정 명단 보기':'명단 확정'],['csv:members','명단 내보내기']],
- plan:[['reports','보고·마감'],['history','변경 이력']],
+ plan:[['reports','보고·정산'],['history','변경 이력']],
  work:[['memberMatrix','회원별 수합 현황'],['csv:work','분담표 내보내기']],
  events:[['ideas','일정 후보 '+year.ideas.filter(a=>!events.some(e=>e.idea===a.id)).length+'건'],['csv:events','일정 내보내기']],
  money:[['prepList','집행 준비 '+year.preps.length+'건'],['bankEntry','거래표 입력'],['groups','정산 묶음'],['allocation','편성·변경'],['deposits','입금'],['orders','구매·수령'],['reports','정산·출력']],
@@ -138,7 +147,7 @@ function shell(){
  $('#side').innerHTML=`<button class="logo" data-act="go:home" aria-label="연구회 보드 홈">${$('#logo').innerHTML}<b>연구회 보드</b></button>
  <nav aria-label="주요 메뉴">${nav('home')}<div class="navlabel">연구회 운영</div>${['plan','members','events','work'].map(nav).join('')}
  <div class="navlabel">회계 관리</div>${budgetNav()}${nav('proof')}</nav><div class="spacer"></div>
- <button class="navb" title="보고·마감" data-act="reports">${ico('closeout')}<span>보고·마감</span></button>
+ <button class="navb" title="보고·정산" data-act="reports">${ico('closeout')}<span>보고·정산</span></button>
  <button class="navb" title="연구회 설정" data-act="prefs">${ico('prefs')}<span>연구회 설정</span></button>
  <button class="identity" data-act="about" title="저장 및 백업"><span class="avatar">${esc(group.chair[0])}</span><span class="fill clip">${esc(group.chair)} 회장<small><i class="savedDot"></i>내 PC에 저장</small></span>${ico('archive',18)}</button>`
  $('#top').innerHTML=`<div class="row fill">${mini('sidebar','panel','메뉴 접기 또는 펼치기')}<span class="vert"></span><h1 class="clip">${esc(group.name)}</h1><button class="year" data-act="years">${group.year}년 ${ico("drop",14)}</button></div>
@@ -146,23 +155,19 @@ function shell(){
  ${mini('alerts','bell','알림',tasks.some(t=>!t.done&&t.date<=TODAY)||proofSummary().some(v=>!v.clear)?'mark':'')}
  ${view==='home'?`<button class="btn primary" data-act="new" aria-haspopup="true" aria-expanded="false" aria-label="새로 등록">${ico('plus',19)}<span>새로 등록</span>${ico('drop',15)}</button>`:''}</div>`
 }
-const dueToday=t=>!t.setup&&t.kind!=='proof'&&!t.done&&t.date===TODAY
+const awaitingReview=t=>t.auto&&t.kind==='work'&&works[t.link]?.state==='검토 중'
+const dueToday=t=>!awaitingReview(t)&&!t.setup&&t.kind!=='proof'&&!t.done&&t.date===TODAY
 function banner(){
- const n=tasks.filter(dueToday).length,late=tasks.filter(t=>!t.done&&(t.date<TODAY||t.setup||t.kind==='proof')).length,stage=stageIndex()
+ const n=tasks.filter(dueToday).length,late=tasks.filter(t=>!t.done&&!awaitingReview(t)&&(t.date<TODAY||t.setup||t.kind==='proof')).length,stage=stageIndex()
  const finished=i=>reference.slice([0,5,10,14][i],[5,10,14,19][i]).every(t=>year.stages[t.id])
- return `<section class="dashboardHead card"><div class="banner campus">${$('#campus').innerHTML}<div class="row dt">${ico('events',18)}${TODAY.slice(0,4)}년 ${dt(TODAY)} ${week[date(TODAY).getDay()]}요일</div>
- <h1>${n?'오늘 마감할 일이 <b>'+n+'건</b> 있어요':late?'확인이 필요한 일이 <b>'+late+'건</b> 있어요':tasks.some(t=>!t.done)?'오늘 마감할 일이 없어요':'오늘 할 일을 모두 마쳤어요'}</h1>
- <div class="steps">${phases.map((v,i)=>`<button data-act="phase:${i}" title="${v} 절차 보기" ${i===stage?'aria-current="step"':''} class="stage ${finished(i)?'':i===stage?'live':'future'}"><i>${finished(i)?ico('check',13):''}</i>${v}</button>`).join('<div class="stem"></div>')}</div></div>${focusStrip()}</section>`
+ return `<section class="dashboardHead card"><div class="banner campus">${$('#landscape').innerHTML}<div class="row dt">${ico('events',18)}${String(group.year)===TODAY.slice(0,4)?group.year+'년 '+dt(TODAY)+' '+week[date(TODAY).getDay()]+'요일':group.year+'년 연구회 · '+phases[stage]}</div>
+  <h1>${n?'오늘 마감할 일이 <b>'+n+'건</b> 있어요':stage===3?'<b>12월 보고·정산</b>을 준비해요':late?'확인이 필요한 일이 <b>'+late+'건</b> 있어요':tasks.some(t=>!t.done)?'오늘 마감할 일이 없어요':'오늘 할 일을 모두 마쳤어요'}</h1>
+ <div class="steps">${phases.map((v,i)=>`<button data-act="phase:${i}" title="${v} 절차 보기" ${i===stage?'aria-current="step"':''} class="stage ${finished(i)?'':i===stage?'live':'future'}"><i>${finished(i)?ico('check',13):''}</i>${v}</button>`).join('<div class="stem"></div>')}</div></div></section>`
 }
 function ring(value,total,color){
  const pct=total?Math.round(value/total*100):0
  const label=!total?'—':value>total&&pct<=100?'초과':value<total&&pct===100?'<100%':pct+'%'
- return `<span class="ring" style="color:${color}"><svg viewBox="0 0 80 80" aria-hidden="true"><circle cx="40" cy="40" r="34" stroke="currentColor" stroke-opacity=".12" stroke-width="7" fill="none"/><circle cx="40" cy="40" r="34" stroke="${color}" stroke-width="7" fill="none" pathLength="100" stroke-linecap="round" stroke-dasharray="${Math.min(pct,100)} 100" opacity="${pct?1:0}"/></svg><b>${esc(label)}</b></span>`
-}
-function metrics(){
- const works=requirements(),expenses=proofRows,complete=proofSummary().filter(v=>v.clear).length
- const stats=[['money','예산 집행',cash(paid()),group.budget!=null&&paid()>group.budget?'편성액보다 '+cash(paid()-group.budget)+' 많음':'총 예산 '+cash(group.budget),paid(),group.budget,group.budget!=null&&paid()>group.budget?'#c4533f':'#5356d6'],['work','결과물 수합',works.length?final()+'건 <em>/ '+works.length+'건</em>':'대상 없음','미제출 '+works.filter(w=>w.state==='미제출').length+'건 / 검토·보완 '+works.filter(w=>['검토 중','보완 요청'].includes(w.state)).length+'건',final(),works.length,'#168895'],['proof','기안·증빙 완료',expenses.length?complete+'건 <em>/ '+expenses.length+'건</em>':'대상 없음','보완 '+(expenses.length-complete)+'건',complete,expenses.length,'#e86c53']]
- return '<div class="metrics">'+stats.map(([id,l,v,desc,n,total,c])=>`<button data-act="go:${id}" class="metric card"><span class="metricText"><span class="line">${ico(id,18)}${l}${ico('next',16)}</span><span class="val">${v}</span><small>${desc}</small></span>${ring(n,total,c)}</button>`).join('')+'</div>'
+ return `<span class="ring" style="color:${color}"><svg viewBox="0 0 80 80" aria-hidden="true"><circle cx="40" cy="40" r="34" stroke="currentColor" stroke-opacity=".12" stroke-width="7" fill="none"/><circle cx="40" cy="40" r="34" stroke="currentColor" stroke-width="7" fill="none" pathLength="100" stroke-linecap="round" stroke-dasharray="${Math.min(pct,100)} 100" opacity="${pct?1:0}"/></svg><b>${esc(label)}</b></span>`
 }
 function taskCard(full=false){
  const list=tasks.filter(t=>taskFilter==='all'||(taskFilter==='done'?t.done:taskFilter==='today'?dueToday(t):!t.done)).sort(full?byDate:(a,b)=>Number(dueToday(b))-Number(dueToday(a))||byDate(a,b))
@@ -171,17 +176,27 @@ function taskCard(full=false){
  ${list.slice(0,full?list.length:5).map(t=>`<div class="taskline">${t.auto?'':`<button class="check ${t.done?'done':''}" role="checkbox" aria-checked="${t.done}" aria-label="${esc(t.name)} 완료" data-act="check:${tasks.indexOf(t)}">${t.done?ico('check',16):''}</button>`}<button data-act="detail:task:${tasks.indexOf(t)}" class="taskrow">${tag(t.kind)}<span class="fill clip" title="${esc(t.name)}">${esc(t.name)}${t.context?'<small class="taskPayment">'+esc(t.context)+'</small>':''}</span><span class="date ${!t.setup&&t.date<=TODAY&&!t.done?'hot':''}">${t.setup?"확인":t.auto&&t.kind==="proof"?"미등록":stamp(t.date)}</span>${ico('next',16)}</button></div>`).join('')||tip('해당하는 할 일이 없습니다.')}
  ${full?'':`<button class="more" data-act="go:task">할 일 전체 보기 ${ico('next',15)}</button>`}</section>`
 }
+function calendarRecords(){
+ return view==='home'?[...deadlines,...expenses]:deadlines
+}
+function calendarTarget(e){
+ return expenses.includes(e)?'detail:money:'+expenses.indexOf(e):events.includes(e)?'detail:events:'+events.indexOf(e):'detail:task:'+tasks.indexOf(e)
+}
+function calendarCaption(e){
+ return expenses.includes(e)?[e.time,cash(e.amount)].filter(Boolean).join(' '):e.time||''
+}
 function calendar(){
- const m=month.getMonth(),y=month.getFullYear(),first=new Date(y,m,1).getDay(),days=new Date(y,m+1,0).getDate(),list=deadlines.filter(e=>e.date===pick).sort(byDate),e=list[0]
+ const records=calendarRecords()
+ const m=month.getMonth(),y=month.getFullYear(),first=new Date(y,m,1).getDay(),days=new Date(y,m+1,0).getDate(),list=records.filter(e=>e.date===pick).sort(byDate),e=list[0]
  let html=Array.from(week,t=>'<span>'+t+'</span>').join('')
  for(let n=1-first;n<=Math.ceil((days+first)/7)*7-first;n++){
-  const d=new Date(y,m,n),s=iso(d,d.getDate()),has=deadlines.some(e=>e.date===s)
-  html+=`<button ${s.startsWith(group.year)?"":"disabled"} data-act="pick:${s}" aria-label="${s}${has?' 일정 있음':''}" aria-pressed="${s===pick}" class="${m===d.getMonth()?'':'out'} ${s===TODAY?'today':''} ${s===pick?'chosen':''} ${has?'dot':''}">${d.getDate()}</button>`
+  const d=new Date(y,m,n),s=iso(d,d.getDate()),has=records.some(e=>e.date===s)
+  html+=`<button ${s.startsWith(group.year)?"":"disabled"} data-act="pick:${s}" aria-label="${s}${has?' 기록 있음':''}" aria-pressed="${s===pick}" class="${m===d.getMonth()?'':'out'} ${s===TODAY?'today':''} ${s===pick?'chosen':''} ${has?'dot':''}">${d.getDate()}</button>`
  }
- return `<section class="panel cal card"><div class="head"><h2><button data-act="go:events" title="일정 전체 보기">${ico('events',20)}${y!==new Date().getFullYear()?y+'년 ':''}${m+1}월 일정 ${ico('next',16)}</button></h2><div class="row" style="gap:4px">${m===0?'<span class="mini" aria-hidden="true"></span>':mini('month:-1','prev','이전 달')}<button class="slim" data-act="pick:${annualDay()}">${annualDay()===TODAY?"오늘":"시작일"}</button>${m===11?'<span class="mini" aria-hidden="true"></span>':mini('month:1','next','다음 달')}</div></div><div class="days">${html}</div>
- <button class="agenda" data-act="${list.length>1?'day':e?events.includes(e)?'detail:events:'+events.indexOf(e):'detail:task:'+tasks.indexOf(e):'add:events'}"><b>${stamp(pick)}</b><span class="clip">${e?esc(e.name)+(list.length>1?' 외 '+(list.length-1)+'건':''):'일정 추가'}</span><span class="muted">${e?esc(e.time):''}</span>${ico(e?'next':'plus',16)}</button></section>`
+ return `<section class="panel cal card"><div class="head"><h2><button data-act="go:events" title="일정 전체 보기">${view==='home'?'':ico('events',20)}${y}년 ${m+1}월${view==='home'?'':' 일정'} ${ico('next',16)}</button></h2><div class="row" style="gap:4px">${m===0?'<span class="mini" aria-hidden="true"></span>':mini('month:-1','prev','이전 달')}<button class="slim" data-act="pick:${annualDay()}">${annualDay()===TODAY?"오늘":"시작일"}</button>${m===11?'<span class="mini" aria-hidden="true"></span>':mini('month:1','next','다음 달')}</div></div><div class="days">${html}</div>
+ <button class="agenda" data-act="${list.length>1?'day':e?calendarTarget(e):'add:events'}"><b>${stamp(pick)}</b><span class="clip">${e?esc(e.name)+(list.length>1?' 외 '+(list.length-1)+'건':''):'일정 추가'}</span><span class="muted">${e&&list.length===1?esc(calendarCaption(e)):''}</span>${ico(e?'next':'plus',16)}</button></section>`
 }
-function render(){if(!year)return;shell();if(view==='proof')return proofPage();if(view==='transactions'){$('#content').innerHTML=journalPage();wireJournal();return}if(view==='money'){$('#content').innerHTML=moneyPage();wireSheet();return}$('#content').innerHTML=view==='home'?`<div class="page stack homePage">${banner()}${metrics()}<div class="maincols">${taskCard()}${calendar()}</div></div>`:view==='task'?`<div class="page stack"><div><button data-act="go:home" class="textbtn">${ico('prev',16)} 대시보드</button></div>${taskCard(true)}</div>`:modulePage()}
+function render(){if(!year)return;shell();if(view==='proof')return proofPage();if(view==='transactions'){$('#content').innerHTML=journalPage();wireJournal();return}if(view==='money'){$('#content').innerHTML=moneyPage();wireSheet();return}$('#content').innerHTML=view==='home'?`<div class="page stack homePage">${banner()}${homeNumbers()}<div class="maincols">${homeReview()}${calendar()}</div></div>`:view==='task'?`<div class="page stack"><div><button data-act="go:home" class="textbtn">${ico('prev',16)} 대시보드</button></div>${taskCard(true)}</div>`:modulePage();if(view==='home')guardHomeLinks($('.homePage'))}
 let receipt=0
 const labels={plan:'계획서 등록',members:'회원 추가',events:'일정 등록',money:'지출 등록',work:'과업 등록',proof:'증빙 등록',task:'할 일 추가'}
 const descriptions={plan:'올해의 기준 계획서와 이전 버전을 확인합니다.',members:'역할과 소속을 기준으로 참여 명단을 관리합니다.',events:'행사와 제출 기한을 확인하고 활동 내역을 기록합니다.',money:'실제 결제한 지출과 남은 연구비를 확인합니다.',work:'담당자별로 받은 자료를 검토하고 최종본을 확정합니다.',proof:'결제 증빙부터 수령부·등록부·강사 자료까지 집행 건별로 대조합니다.'}
@@ -190,7 +205,7 @@ const states=['미제출','검토 중','보완 요청','최종 확정']
 const groupBy={plan:[],members:['회장','총무','회원','자문'],events:['예정','종료','취소'],work:states,money:['결재 완료','확인 필요'],proof:['미등록','검토 필요','확인 완료']}
 const receiptState=r=>net(r)===0?'취소':!r.ref?'미등록':hold(r)||checkProof(expenses.indexOf(r)).length?'검토 필요':'확인 완료'
 const pill=s=>statusTag(s,({'최종 확정':'ok','등록':'ok','확인 완료':'ok','검토 필요':'gold','확인 필요':'warn','결재 완료':'ok','기준본':'ok','보완 요청':'gold','미등록':'warn','검토 중':'purple','회장':'ok','예정':'blue','총무':'blue'})[s])
-const stateOf=(k,r)=>k==='members'?r.role:k==='events'?(r.status==='취소'?'취소':r.date<TODAY?'종료':'예정'):k==='work'?r.state:k==='plan'?(r===currentPlan?'기준본':'이전 버전'):k==='money'?(hold(r)?'확인 필요':'결재 완료'):receiptState(r)
+const stateOf=(k,r)=>k==='members'?r.role:k==='events'?(r.status==='취소'?'취소':r.status==='실시'||r.date<TODAY?'종료':'예정'):k==='work'?r.state:k==='plan'?(r===currentPlan?'기준본':'이전 버전'):k==='money'?(hold(r)?'확인 필요':'결재 완료'):receiptState(r)
 function lineCells(k,r){
  const label=pill(stateOf(k,r))
  switch(k){
@@ -202,18 +217,27 @@ function lineCells(k,r){
   default:return [r.date,label,cash(net(r))]
  }
 }
+function progressCell(label,value,n,total){
+ const color=n>total?'#ffad94':n===total&&total?'#87e5cf':'#b6b9ff'
+ return '<div class="progressCell">'+ring(n,total,color)+'<div><small>'+label+'</small><b>'+value+'</b></div></div>'
+}
 function summary(k){
  const expenses=proofRows
  const sum={
   plan:[['기준 계획서',esc(currentPlan?.name||'미지정')],['등록한 버전',plans.length+'개']],
   members:[['회원',members.filter(r=>r.role!=='자문').length+'명'],['자문',members.filter(r=>r.role==='자문').length+'명'],['전체 인원',members.length+'명']],
-  events:[['예정된 일정',events.filter(r=>r.date>=TODAY).length+'건'],['이번 달',events.filter(r=>r.date.slice(0,7)===TODAY.slice(0,7)).length+'건']],
+  events:[['예정된 일정',events.filter(r=>stateOf('events',r)==='예정').length+'건'],['이번 달',events.filter(r=>r.status!=='취소'&&r.date.slice(0,7)===TODAY.slice(0,7)).length+'건'],['실시한 일정',events.filter(r=>r.status==='실시').length+'건']],
   work:states.map(s=>[s,works.filter(r=>r.state===s).length+'건']),
   money:[['편성 예산',cash(group.budget)],['집행액',cash(paid())],['예산 잔액',cash(group.budget==null?null:group.budget-paid())],['계좌 잔액',cash(received()-paid())],['추가 집행 가능',cash(group.budget==null?null:group.budget-paid()-planned())]],
   proof:[['지출',expenses.length+'건'],...groupBy.proof.map(label=>[label,expenses.filter(r=>receiptState(r)===label).length+'건'])]
  }
- const glyphs={plan:['plan','clock'],members:['members','book','grid'],events:['events','clock'],work:['clock','search','edit','done']}
- return `<div class="summary">${sum[k].map(([name,v],i)=>`<div class="${k==='plan'&&!i?'big':''}"><small>${ico(glyphs[k]?.[i]||'list',16)}${name}</small><b>${v}</b></div>`).join('')}</div>`
+ const glyphs={plan:['plan','clock'],members:['members','book','grid'],events:['events','clock','done'],work:['clock','search','edit','done']}
+ return '<div class="summary">'+sum[k].map(([name,v],i)=>{
+  const label=ico(glyphs[k]?.[i]||'list',16)+name
+  if(k==='work'&&i===states.length-1)return progressCell(label,v,works.filter(r=>r.state===states[i]).length,works.length)
+  if(k==='events'&&i===2)return progressCell(label,v,events.filter(r=>r.status==='실시').length,events.filter(r=>r.status!=='취소').length)
+  return `<div class="${k==='plan'&&!i?'big':''}"><small>${label}</small><b>${v}</b></div>`
+ }).join('')+'</div>'
 }
 function listing(k,rows){
  if(!rows.length)return tip(filter?'조건에 맞는 항목이 없습니다.':({plan:'선정 계획서를 등록하면 일정과 과업에 연결할 수 있습니다.',events:'선정 공문에서 확인한 첫 제출 기한을 등록하세요.',work:'담당자와 마감일을 정하고 필수 결과물을 등록하세요.',money:'실제 지원금은 입금에서, 결제한 내역은 지출 등록에서 입력하세요.',proof:'지출을 먼저 등록하거나 증빙 먼저 보관을 선택하세요.'})[k]||'표시할 항목이 없습니다.')
@@ -243,11 +267,17 @@ const m=$('#modal')
 function hideMenu(){$('#menu').hidden=true;$('[data-act="new"]')?.setAttribute('aria-expanded','false')}
 function popup(title,body,cls=''){
  hideMenu();m.className=cls
- const symbol=cls.includes('wizard')?$('#logo').innerHTML:''
+ const section=/예산|입금|지출|정산|결제|회계/.test(title)?'money':/공문|증빙|영수|기안/.test(title)?'proof':/보고|마감|계획/.test(title)?'plan':/명단|회원|참석/.test(title)?'members':/통장|거래표/.test(title)?'bank':/일정/.test(title)?'events':/과업|결과물/.test(title)?'work':null
+ const symbol=(cls.includes('wizard')||title==='연구회 설정')?$('#logo').innerHTML:section&&!cls.includes('bankDialog')?ico(section,22):''
  m.innerHTML=`<div class="dh line"><h2 id="dialogTitle">${symbol}${esc(title)}</h2>${mini('close','x','닫기')}</div><div class="db">${body}</div>`
  if(!m.open){focusBefore=document.activeElement;m.showModal()}
  m.scrollTop=0
  ;(m.querySelector('[autofocus]')||m.querySelector('.dh button')).focus({preventScroll:true})
+}
+function leaveDialog(){
+ const back=m.querySelector('#backToScan, #scanBack')
+ if(back)back.click()
+ else end()
 }
 function end(){if(!m.open)return;m.close();m.innerHTML='';if(focusBefore?.isConnected)focusBefore.focus({preventScroll:true});focusBefore=null}
 function go(k,line=''){
@@ -677,12 +707,18 @@ async function act(s){
  if(a!=='new')hideMenu()
  if(a!=='sidebar'&&a!=='toggleBudget')document.body.classList.remove('expanded')
  switch(a){
+  case 'bankScan':return scanBank()
+  case 'bankChoose':return scanBank(true)
   case 'bankEntry':return bankEntry()
   case 'bindLetters':return bindLetters()
+  case 'reuseLetters':return bindLetters([])
+  case 'newLetters':return bindLetters(await rpc('pick',{kind:'proof'}))
   case 'receiptPages':return receiptPages()
   case 'reviewReport':return reviewReport()
   case 'readReport':return readReport()
   case 'checkSheet':return checkSheet()
+  case 'replaceSheet':return checkSheet(null,true)
+  case 'relinkReport':return relinkReport()
   case 'jump':return m.querySelectorAll('.closingBody>h3')[+k].scrollIntoView({block:'start'})
   case 'prepNote':return preparationNote()
   case 'combineOrders':return combinedPayment()
@@ -701,6 +737,13 @@ async function act(s){
   case 'allProof':return allProof()
   case 'receiptList':return receiptList()
   case 'draftAll':case 'deliverAll':return exportPackage(a==='deliverAll')
+  case 'homeAll':return homeAll()
+  case 'homeTab':return changeHomeTab(k)
+  case 'reportPart':reports();return act('jump:'+k)
+  case 'checkApproval':return focusExpense(+k,'approval')
+  case 'checkPrep':return focusExpense(+k,'approval',true)
+  case 'explain':return focusExpense(+k,'reason')
+  case 'assignLine':return focusExpense(+k,'item')
   case 'openQueue':return openQueue(k)
   case 'memberMatrix':return memberMatrix()
   case 'memberTasks':return memberTasks(+k)
@@ -754,7 +797,7 @@ async function act(s){
   case 'archive':await rpc('snapshot');logChange('보관본',group.year+'년 운영 기록과 첨부 보관');return commit('Backups 폴더에 보관본을 만들었습니다.')
   case 'reports':return reports()
   case 'submission':return submission()
-  case 'signed':case 'bank':{const files=await rpc('pick',{kind:'proof'});if(!files.length)return;const list=a==='signed'?year.signed:year.ledgerFiles;if(a==='signed'){if(list.length&&!confirm('기존 정산 서명본을 교체할까요? 기존 파일은 변경 이력에 남습니다.'))return;if(list.length)logChange('서명본 교체',TODAY,{files:clone(list)});list.length=0;year.signKey=signKey()}for(const file of files)if(!list.some(x=>x.hash===file.hash))list.push(file);return commit('사본을 보관했습니다.',reports)}
+  case 'signed':case 'bank':{const files=await rpc('pick',{kind:'proof'});if(!files.length)return;const list=a==='signed'?year.signed:year.ledgerFiles;if(a==='signed'){if(list.length&&!confirm('기존 정산 서명본을 교체할까요? 기존 파일은 변경 이력에 남습니다.'))return;if(list.length)logChange('서명본 교체',TODAY,{files:clone(list)});list.length=0;year.signKey=signKey()}for(const file of files)if(!list.some(x=>x.hash===file.hash))list.push(file);return commit('사본을 보관했습니다.',a==='bank'&&list.every(x=>/\.pdf$/i.test(x.name))?()=>scanBank():reports)}
   case 'history':return historyView()
   case 'reportPDF':case 'reportDoc':case 'finalLedger':case 'finalBundle':case 'csv':case 'ledger':case 'bundle':case 'register':case 'report':case 'publicPDF':case 'public':return output(a,k)
   case 'preview':try{return await rpc('preview',findFile(k))}catch(e){return alert(e.message)}
@@ -780,10 +823,14 @@ async function act(s){
    if(t.auto)return autoAction(t)
    t.done=!t.done;return commit(t.done?'할 일을 완료했습니다.':'진행 중으로 되돌렸습니다.')
   }
-  case 'close':if(!year)return setup(root.draft.step);return end()
-  case 'month':month=new Date(month.getFullYear(),month.getMonth()+Number(k),1);pick=iso(month,1);if(iso(month,6)===TODAY)pick=TODAY;render();break
-  case 'pick':pick=k;month=date(k);render();break
-  case 'day':return popup(dt(pick)+' 일정',results(deadlines.filter(e=>e.date===pick).map(e=>[events.includes(e)?'events':'task',e])))
+  case 'close':if(!year)return setup(root.draft.step);return leaveDialog()
+  case 'month':month=new Date(month.getFullYear(),month.getMonth()+Number(k),1);pick=iso(month,1);if(iso(month,6)===TODAY)pick=TODAY;render();($('.cal [data-act="'+s+'"]')||$('.cal .chosen'))?.focus({preventScroll:true});break
+  case 'pick':pick=k;month=date(k);render();$('.cal .chosen')?.focus({preventScroll:true});break
+  case 'day':{
+   const rows=calendarRecords().filter(e=>e.date===pick).sort(byDate)
+   popup(dt(pick)+' · '+rows.length+'건','<div class="grid">'+flowActions(rows.map(r=>[calendarTarget(r),r.name,calendarCaption(r)]))+btn('add:events','일정 추가')+'</div>')
+   return guardHomeLinks(m)
+  }
  }
 }
 document.addEventListener('click',e=>{
@@ -791,10 +838,16 @@ document.addEventListener('click',e=>{
  if(b)act(b.dataset.act);else hideMenu()
 })
 document.addEventListener('change',e=>{
+ if(e.target.id==='homeChoice')changeHomeTab(e.target.value,'select')
  if(e.target.id==='taskfilter'){taskFilter=e.target.value;render();$('#taskfilter').focus({preventScroll:true})}
  if(e.target.id==='filter'){filter=e.target.value;render();$('#filter').focus({preventScroll:true})}
 })
 document.addEventListener('keydown',e=>{
+ if(e.target.matches('#homeTabs [role=tab]')&&['ArrowLeft','ArrowRight','Home','End'].includes(e.key)){
+  e.preventDefault()
+  const keys=Object.keys(homeTabs),n=keys.length
+  return changeHomeTab(keys[e.key==='Home'?0:e.key==='End'?n-1:(keys.indexOf(homeTab)+(e.key==='ArrowRight'?1:-1)+n)%n])
+ }
  if(e.key==='Escape'){if(!m.open&&view==='transactions'&&wideBook&&!e.target.matches('input[type=search]'))toggleJournal();document.body.classList.remove('expanded');hideMenu()}
  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();if(!m.open)search()}
  if(!$('#menu').hidden&&e.key==='Tab')hideMenu()
@@ -802,8 +855,8 @@ document.addEventListener('keydown',e=>{
  e.preventDefault();const opts=[...document.querySelectorAll('#menu button')];opts[(opts.indexOf(document.activeElement)+(e.key==='ArrowDown'?1:-1)+opts.length)%opts.length].focus()
  }
 })
-m.addEventListener('cancel',e=>{e.preventDefault();if(resetting)return;if(year)end();else setup(root.draft.step)})
-m.addEventListener('click',e=>{if(resetting)return;if(year&&e.target===m){const r=m.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)end()}})
+m.addEventListener('cancel',e=>{e.preventDefault();if(resetting)return;if(year)leaveDialog();else setup(root.draft.step)})
+m.addEventListener('click',e=>{if(resetting)return;if(year&&e.target===m){const r=m.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)leaveDialog()}})
 async function boot(){
  root=await rpc('load')||{schema:2,years:{},active:'',draft:null}
  await upgrade()

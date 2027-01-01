@@ -73,7 +73,7 @@ sealed partial class BoardWindow:Window {
             c.NavigationCompleted+=(_,e)=>{if(e.IsSuccess)ready=true;else if(test)FinishTest("navigation "+e.WebErrorStatus,3);};
             var html=Program.Text("shell.html")
                 .Replace("<!--STYLE-->",Program.Text("style.css"))
-                .Replace("<!--APP-->",Program.Text("icons.js")+"\n"+Program.Text("app.js")+"\n"+Program.Text("intake.js")+"\n"+Program.Text("finance.js")+"\n"+Program.Text("closing.js")+"\n"+Program.Text("operations.js")+"\n"+(test?Program.Text("exercise.js"):""));
+                .Replace("<!--APP-->",Program.Text("icons.js")+"\n"+Program.Text("app.js")+"\n"+Program.Text("intake.js")+"\n"+Program.Text("finance.js")+"\n"+Program.Text("closing.js")+"\n"+Program.Text("operations.js")+"\n"+Program.Text("bank.js")+"\n"+(test?Program.Text("exercise.js"):""));
             c.NavigateToString(html);
             if(test){
                 await Task.Delay(120000);
@@ -115,8 +115,8 @@ sealed partial class BoardWindow:Window {
                 return store.ResetAll();
             }
             case "pick":{
-                var dlg=new OpenFileDialog{Title="보관할 첨부 파일 선택",Multiselect=true,
-                    Filter=p.S("kind")=="table"?"한글·엑셀 표|*.hwp;*.hwpx;*.xls;*.xlsx":p.S("kind")=="proof"?"증빙 자료|*.pdf;*.jpg;*.jpeg;*.png;*.bmp":"업무 자료|*.hwpx;*.hwp;*.pdf;*.doc;*.docx;*.xls;*.xlsx;*.ppt;*.pptx;*.csv;*.txt;*.zip;*.png;*.jpg;*.jpeg;*.bmp;*.webp;*.mp4;*.html|모든 파일|*.*"};
+                var dlg=new OpenFileDialog{Title=p.S("kind")=="bank"?"대조할 거래내역서 PDF 선택":"보관할 첨부 파일 선택",Multiselect=true,
+                    Filter=p.S("kind")=="bank"?"통장 거래내역서|*.pdf":p.S("kind")=="table"?"한글·엑셀 표|*.hwp;*.hwpx;*.xls;*.xlsx":p.S("kind")=="proof"?"증빙 자료|*.pdf;*.jpg;*.jpeg;*.png;*.bmp":"업무 자료|*.hwpx;*.hwp;*.pdf;*.doc;*.docx;*.xls;*.xlsx;*.ppt;*.pptx;*.csv;*.txt;*.zip;*.png;*.jpg;*.jpeg;*.bmp;*.webp;*.mp4;*.html|모든 파일|*.*"};
                 return dlg.ShowDialog(this)==true?store.Import(dlg.FileNames):Array.Empty<object>();
             }
             case "file":{
@@ -215,7 +215,15 @@ sealed partial class BoardWindow:Window {
         try{
             requests++;busy=true;
             object value;
-            if(op=="parse"){
+            if(op=="scanBank"){
+                var p=msg["data"];
+                var bytes=store.Read(p.S("hash"));
+                try{
+                    value=await Task.Run(()=>BankScanner.Read(bytes,checked((int)p.N("page")))).WaitAsync(TimeSpan.FromSeconds(60));
+                }catch(TimeoutException){throw new InvalidDataException("PDF 판독 시간이 길어졌습니다. 파일을 나누거나 거래표를 붙여 넣으세요.");}
+                catch(InvalidDataException){throw;}
+                catch(Exception){throw new InvalidDataException("PDF를 읽지 못했습니다. 암호, 파일 손상, 스캔 방향 및 Windows 문자 인식 설정을 확인하세요.");}
+            }else if(op=="parse"){
                 var p=msg["data"];var bytes=store.Read(p.S("hash"));
                 try{value=await Task.Run(()=>TableReader.Parse(bytes,p.S("name"))).WaitAsync(TimeSpan.FromSeconds(20));}
                 catch(Exception ex){throw new InvalidDataException(ex is InvalidDataException?ex.Message:"한글·엑셀 표를 읽지 못했습니다. 암호를 해제한 사본을 선택하거나 표를 붙여 넣으세요.");}

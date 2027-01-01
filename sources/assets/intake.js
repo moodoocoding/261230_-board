@@ -242,13 +242,13 @@ function setup(step){
   (d.sources?.some(s=>s.people.some(x=>masked(x.name)))?notice(d.people.some(x=>masked(x.name))?'가려진 성명은 실명 명단을 추가해 확인하세요.':'가려진 성명 대신 실명 명단을 사용합니다.'):'')+
   (d.sources?.length>1?choice('sourceHash','명단 기준 파일 · 변경하면 선택한 원본으로 다시 채움',d.sources.map(s=>[s.file.hash,s.file.name]),d.sourceHash):'')+
   (d.items.length&&d.budget!=null&&Number(d.budget)!==listSum(d.items)?notice('계획서 합계와 항목 합계가 다릅니다. 예산 단계에서 확인하세요.'):'')+
-  (d.altName?choice('sourceName','표와 파일명이 다릅니다. 정식 연구회명을 선택하세요.',[['','현재 입력 유지'],[d.altName,'파일명 · '+d.altName],[d.tableName||d.name,'표 · '+(d.tableName||d.name)]],''):'')+
+  (d.altName?choice('sourceName','표와 파일명이 다릅니다. 정식 연구회명을 선택하세요.',[['','현재 입력 유지'],[d.altName,'파일명 · '+d.altName],[d.tableName||d.name,'표 · '+(d.tableName||d.name)]],d.sourceName===d.name?d.sourceName:''):'')+
   input('name','연구회명',d.name,'text','maxlength="90" placeholder="계획서에서 가져오거나 직접 입력하세요"')+cols2(input('year','운영 연도',d.year,'number','min="2000" max="2199"'),input('chair','회장',d.chair))+
   cols2(input('start','운영 시작일',d.start,'date'),input('finish','운영 종료일',d.finish,'date'))+opt('topic','연구 주제',d.topic)
  if(step===1)main=(d.headcount&&d.headcount!==d.people.length?notice('계획 표기 '+d.headcount+'명 · 명단 '+d.people.length+'명(자문 포함)입니다. 빈 행과 참여 변경을 확인하세요.'):'')+peopleStep(d)
  if(step===2)main=budgetEditor(d)
  if(step===3)main=info([['연구회명',d.name],['운영 기간',d.start+' ~ '+d.finish],['회장',d.chair],['회원 · 자문',d.people.filter(x=>x.role!=='자문').length+'명 · '+d.people.filter(x=>x.role==='자문').length+'명'],['선정 지원금',cash(d.budget)],['세부 편성',d.items.length+'개 · '+cash(listSum(d.items))],['첨부',d.files.length+'개'],['일정 후보',d.ideas.length+'건']])+notice('일정에서 활동 날짜를 확정하고, 예산 관리에서 실제 입금을 기록하세요.')
- popup('연구회 설정'+(step||d.files.length?' · '+tabs[step]:''),`<div class="banner wintro">${$('#landscape').innerHTML}<strong>처음 시작하기</strong><h2>${tabs[step]}</h2></div><div class="wsteps">${tabs.map((l,i)=>`<span class="${i===step?'sel':i<step?'past':''}" ${i===step?'aria-current="step"':''}><i>${i<step?ico('check',14):i+1}</i>${l}</span>`).join('')}</div>`+form(main,step===3?'운영 시작':'다음 단계 '+ico('pointer',16),step?btn('backstep:'+step,'이전'):btn('restore','백업 복원','textbtn')+(!year&&(d.files?.length||d.chair||d.name)?btn('resetAll','전체 초기화','textbtn deficit'):'')),'wizard'+(step===1||step===2?' spacious':'')+(step||d.files.length?' populated':'')+(step===0&&d.files.length?' hasImports':''))
+ popup('연구회 설정'+(step||d.files.length?' · '+tabs[step]:''),`<div class="banner wintro">${$('#campus').innerHTML}<strong>처음 시작하기</strong><h2>${tabs[step]}</h2></div><div class="wsteps">${tabs.map((l,i)=>`<span class="${i===step?'sel':i<step?'past':''}" ${i===step?'aria-current="step"':''}><i>${i<step?ico('check',14):i+1}</i>${l}</span>`).join('')}</div>`+form(main,step===3?'운영 시작':'다음 단계 '+ico('pointer',16),step?btn('backstep:'+step,'이전'):btn('restore','백업 복원','textbtn')+(!year&&(d.files?.length||d.chair||d.name)?btn('resetAll','전체 초기화','textbtn deficit'):'')),'wizard'+(step===1||step===2?' spacious':'')+(step||d.files.length?' populated':'')+(step===0&&d.files.length?' hasImports':''))
  if(!year)m.querySelector('.dh button').remove()
  showFiles('initial')
  const f=getForm()
@@ -264,8 +264,23 @@ function setup(step){
    d.people=clone(s.people);d.chair=d.people.find(a=>a.role==='회장')?.name||d.chair
    d.sourceHash=s.file.hash;setup(0);persist()
  }
- if(step===0&&f.sourceName)f.sourceName.onchange=()=>{if(f.sourceName.value){val(f,'name').value=f.sourceName.value;d.name=f.sourceName.value;persist()}}
- if(step===0)f.year.onchange=()=>{if(f.year.value.length===4){f.start.value=f.year.value+'-01-01';f.finish.value=f.year.value+'-12-31';Object.assign(d,fieldsOf(f));persist()}}
+ if(step===0&&f.sourceName){
+  f.sourceName.onchange=()=>{
+   d.sourceName=f.sourceName.value
+   if(d.sourceName)val(f,'name').value=d.name=d.sourceName
+   persist()
+  }
+  val(f,'name').addEventListener('input',()=>{if(f.sourceName.value!==val(f,'name').value)f.sourceName.value=''})
+ }
+ if(step===0)f.year.onchange=()=>{
+  if(!/^\d{4}$/.test(f.year.value))return
+  for(const [field,fallback] of [[f.start,'-01-01'],[f.finish,'-12-31']]){
+   const rest=field.value.slice(4)||fallback
+   field.value=f.year.value+rest
+   if(!field.value&&rest==='-02-29')field.value=f.year.value+'-02-28'
+  }
+  Object.assign(d,fieldsOf(f));persist()
+ }
  f.addEventListener('input',e=>{if(['year','start','finish'].includes(e.target.name))d.changedYear=true;Object.assign(d,fieldsOf(f));persist()})
  handle(async values=>{
   Object.assign(d,values)

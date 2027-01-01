@@ -50,27 +50,43 @@ function storedOfficials(){
  const list=[...events,...orders,...plans,...expenses,...year.preps].flatMap(v=>[...filesFor(v),...(v.approvalFiles||[])])
  return [...new Map(list.filter(f=>docNumber(f)&&approvedFiles(f)&&!docs.some(d=>d.file.hash===f.hash)).map(f=>[f.hash,f])).values()]
 }
+function letterLinks(file){
+ const code=docNumber(file)
+ if(!code)return []
+ return expenses.flatMap((r,i)=>net(r)>0&&[r.official,events[r.event]?.official,r.approval].some(s=>s&&normalizeDoc(s)===normalizeDoc(code))?[i]:[])
+}
+function reusableLetters(){
+ return docs.filter(d=>d.type==='내부공문'&&d.exclude&&letterLinks(d.file).some(i=>!d.links.includes(i)))
+}
 async function bindLetters(files){
+ const reuse=reusableLetters()
+ if(!files&&reuse.length){
+  popup('내부공문 연결',notice('보관한 공문 '+reuse.length+'개와 번호가 같은 미연결 지출이 있습니다.')+btn('reuseLetters','보관 공문 연결 검토')+btn('newLetters','공문 파일 추가'))
+  return
+ }
  files??=await rpc('pick',{kind:'proof'})
- const inputs=[...new Map([...storedOfficials(),...files].filter(f=>!docs.some(d=>d.file.hash===f.hash)).map(f=>[f.hash,f])).values()]
+ const saved=new Map(reuse.map(d=>[d.file.hash,d]))
+ const fresh=[...storedOfficials(),...files].filter(f=>!docs.some(d=>d.file.hash===f.hash))
+ const inputs=[...new Map([...reuse.map(d=>d.file),...fresh].map(f=>[f.hash,f])).values()]
  if(!inputs.length)return alert('추가할 공문이 없습니다.')
- const proposed=inputs.map(f=>{
-   const code=docNumber(f)
-   return expenses.flatMap((r,i)=>code&&[r.official,events[r.event]?.official,r.approval].some(s=>s&&normalizeDoc(s)===normalizeDoc(code))?[i]:[])
- })
+ const proposed=inputs.map(f=>letterLinks(f).filter(i=>!saved.get(f.hash)?.links.includes(i)))
  const options=grouped().map((g,n)=>[n,g.no+' · '+g.date+' '+g.name])
- popup('공문번호로 지출 연결',form(notice('파일명과 지출·일정의 공문번호를 대조했습니다. 공문은 내부에서만 보관합니다. 결재 상태와 기안번호는 바꾸지 않습니다.')+
- inputs.map((f,i)=>choice('target'+i,f.name,[['','건너뛰기'],...(proposed[i].length?[['auto',docNumber(f)+' · 번호 일치 '+proposed[i].length+'건']]:[]),...options],proposed[i].length&&!/첨부/.test(f.name)?'auto':'')).join(''),'내부 보관'),'wide')
+ popup('공문번호로 지출 연결',form(notice('번호가 같은 지출만 제안합니다. 보관한 공문에는 선택한 연결만 추가합니다. 결재 상태와 기안번호는 바꾸지 않습니다.')+
+ inputs.map((f,i)=>choice('target'+i,(saved.has(f.hash)?'보관 중 · ':'')+esc(f.name),[['','건너뛰기'],...(proposed[i].length?[['auto',docNumber(f)+' · 새로 연결 '+proposed[i].length+'건']]:[]),...options],proposed[i].length&&!/첨부/.test(f.name)?'auto':'')).join(''),'내부 보관'),'wide')
  handle(d=>{
-  const rows=grouped(),added=[]
+  const rows=grouped()
+  let changed=0
   inputs.forEach((file,i)=>{
-   const val=d['target'+i]
+   const val=d['target'+i],prior=saved.get(file.hash)
    if(!val)return
-   const links=val==='auto'?proposed[i]:rows[+val]?.indices
-   if(links?.length)added.push({file,type:'내부공문',status:'확인 필요',links,exclude:true})
+   const links=(val==='auto'?proposed[i]:rows[+val]?.indices||[]).filter(n=>!prior?.links.includes(n))
+   if(!links.length)return
+   if(prior)prior.links.push(...links)
+   else docs.push({file,type:'내부공문',status:'확인 필요',links,exclude:true})
+   changed++
   })
-  if(!added.length)return error('연결할 지출을 선택하세요.')
-  docs.push(...added);return commit(added.length+'개 공문을 보관했습니다.')
+  if(!changed)return error('새로 연결할 지출을 선택하세요.')
+  return commit(changed+'개 공문에 지출을 연결했습니다.')
  })
 }
 
@@ -175,8 +191,25 @@ function grouped(){
   o.amount+=included(r);allocationOf(r).forEach((v,n)=>o.amounts[n]+=v);o.indices.push(i)
   for(const d of proofOf(i).filter(d=>paymentDoc(d)&&submitted(d)))if(!o.files.some(f=>f.hash===d.file.hash&&f.pages===(d.pages||'')))o.files.push(docFile(d))
  })
+ // Within one date, keep rows from a shared settlement in its original order.
+ // Leave unrelated entries in their own slots, including manually regrouped payments.
+ const ordered=[...map.values()],bySheet=new Map()
+ ordered.forEach((o,index)=>{
+  const source=expenses[o.indices[0]].settlementRow
+  if(!source||source.date!==o.date||!o.indices.every(i=>{
+   const ref=expenses[i].settlementRow
+   return ref?.sheet===source.sheet&&ref.date===source.date&&ref.index===source.index
+  }))return
+  const key=source.date+'/'+source.sheet
+  if(!bySheet.has(key))bySheet.set(key,[])
+  bySheet.get(key).push({index,row:source.index,value:o})
+ })
+ for(const slots of bySheet.values()){
+  const sorted=slots.slice().sort((a,b)=>a.row-b.row)
+  slots.forEach(({index},n)=>ordered[index]=sorted[n].value)
+ }
  let card=0,transfer=0
- return [...map.values()].map(o=>({name:o.name,date:o.date,amount:o.amount,amounts:o.amounts,method:[...o.methods].join(', '),official:[...o.offices].join(', '),indices:o.indices,files:o.files,label:cash(o.amount),no:o.methods.has('계좌이체')?'이체내역서 #'+pad(++transfer):'영수증 #'+(++card)}))
+ return ordered.map(o=>({name:o.name,date:o.date,amount:o.amount,amounts:o.amounts,method:[...o.methods].join(', '),official:[...o.offices].join(', '),indices:o.indices,files:o.files,label:cash(o.amount),no:o.methods.has('계좌이체')?'이체내역서 #'+pad(++transfer):'영수증 #'+(++card)}))
 }
 function docFile(d){return {...d.file,pages:d.pages||''}}
 function bundleRows(){
@@ -263,7 +296,7 @@ function bankMatches(raw){
   return [...list.map((x,i)=>[x.row,x.date+' '+x.time,x.kind,cash(x.amount),matches[i].hit?.name||(matches[i].ambiguous?'중복 대조':'수동 대조')]),...rest.map(x=>['장부',x.date,x.kind,cash(x.amount),x.name+' · 대조 필요'])]
  }catch(e){return [['','','','',e.message]]}
 }
-// Reuse only the three parsed bank columns, in memory, scoped to this open record.
+// Keep the recent bank comparison in memory. Persist only the selected local settlement file per year.
 const recentLedger=new WeakMap()
 async function readSettlement(file){
  const tab=(await rpc('parse',file)).tables.find(t=>tidy(t.rows[6]?.[1])==='지출일'&&tidy(t.rows[6]?.[2])==='지출내역')
@@ -271,11 +304,23 @@ async function readSettlement(file){
  const original=tab.rows.slice(8).filter(r=>/^\d+$/.test(r[0])&&r[1]&&r[2])
  return {tab,original}
 }
+function sameSettlement({tab,original}){
+ return tidy(tab.rows[2]?.[2])===tidy(group.name)&&original.length>0&&original.every(r=>String(r[1]).startsWith(group.year+'-'))
+}
+async function reuseSettlement(){
+ const file=year.settlementSource
+ if(!file)return
+ try{
+  const ref=await readSettlement(file)
+  if(sameSettlement(ref))return ref
+ }catch{}
+ alert('보관한 정산서의 연구회명·연도 또는 파일을 확인하세요. 다른 파일을 선택할 수 있습니다.')
+}
 function bankEntry(){
  popup('통장 거래표로 장부 채우기',form(notice('기존 거래와 먼저 대조합니다. 복사한 표의 거래일시, 출금액, 입금액 또는 거래일시, 구분(입금·출금), 금액 세 열을 사용합니다. 계좌번호와 상대방 이름은 붙이지 마세요.')+memo('paste','연구비에 해당하는 행만 붙여넣기','',8)+notice('집행 후 장부를 보완하는 기능입니다. 각 지급은 기안 확인 전까지 보류되며 기존 집행 준비 건은 원래 건에서 결제로 전환하세요.'),'중복 대조'),'wide')
- handle((d,f)=>{try{const rows=readBank(f.paste.value);recentLedger.set(year,rows);return bankBatch(rows)}catch(e){error(e.message)}})
+ handle(async(d,f)=>{try{const rows=readBank(f.paste.value);recentLedger.set(year,rows);return bankBatch(rows,await reuseSettlement())}catch(e){error(e.message)}})
 }
-function bankBatch(list,reference){
+function bankBatch(list,reference,back){
  const {matches}=matchLedger(list)
  const rows=list.map((x,n)=>({...x,n})).filter(x=>!matches[x.n].hit)
  if(!rows.length){popup('거래표 확인',notice('모든 거래가 이미 장부에 있습니다. 새로 입력할 내역이 없습니다.'));return}
@@ -288,15 +333,17 @@ function bankBatch(list,reference){
  '<p class="hint">같은 용도의 결제를 한 번에 분류합니다. 같은 날 여러 건을 묶어도 사전기안은 지급마다 확인합니다.</p></section>'+
  '<section class="grid batchFields">'+choice('action','처리 방법',['결제 · 기안 확인 보류','지원금','이자·할인','기타 입금','전액 취소 입금','이번 표에서 제외'],'결제 · 기안 확인 보류')+
  '<div class="grid" id="batchPayment">'+eventSelect(-1)+
- '<div class="batchRef"><button class="textbtn" type="button" id="loadRef">기존 정산서에서 분류 가져오기</button><div id="refRows"></div></div>'+
+ '<div class="batchRef"><button class="textbtn" type="button" id="loadRef">기존 정산서에서 분류 가져오기</button><small class="hint" id="refHint">선택한 파일을 이 연도에 보관해 마감 대조에도 사용합니다.</small><div id="refRows"></div></div>'+
  cols2(opt('name','정산 지출명'),opt('official','관련 공문 번호'))+recentOfficial()+
  cols2(choice('category','유형',kinds,'일반'),choice('type','정산 세목',[['','선택'],...moneyTypes],''))+
  choice('item','운영 항목',[['','세목을 먼저 선택하세요']],'')+
  cols2(choice('method','지급 방법',['카드','계좌이체','기타'],'카드'),amount('included','정산 포함액 · 1건만'))+
  choice('combine','정산 방식',['같은 날 한 행','각각 별도 행'],'같은 날 한 행')+'</div><div id="batchRefund">'+choice('refund','취소 대상',[['','선택'],...refunds],'')+'</div>'+opt('note','참고 · 차액 사유 또는 제외 근거')+'</section></div>'+
- choice('review','검토',['선택 확인 필요','분류와 금액 확인'],'선택 확인 필요'),'선택 건 저장'),'spacious batchDialog')
+ choice('review','검토',['선택 확인 필요','분류와 금액 확인'],'선택 확인 필요'),'선택 건 저장',back?bankBack():''),'spacious batchDialog')
+ if(back)$('#backToScan').onclick=back
  const f=getForm(),selected=()=>[...f.batch.selectedOptions].map(o=>list[+o.value])
  const action=val(f,'action'),name=val(f,'name')
+ if(back)action.options[5].remove()
  function setItems(){
    const lines=year.items.filter(x=>!x.archived&&x.code&&x.code===f.type.value)
    const proposed=proposedItem(lines,f.type.value,f.category.value,name.value)
@@ -309,13 +356,15 @@ function bankBatch(list,reference){
   if(+f.event.value>=0)f.event.onchange()
   else setItems()
  }
- function suggestReference(){
+ function suggestReference(auto=false){
    if(!reference)return
    const set=selected(),total=sum(set)
    const candidates=reference.original.map((r,i)=>[i,r]).filter(([,r])=>set.length&&set.every(x=>x.kind==='출금'&&x.date===r[1])&&Number(r[11])>0&&Number(r[11])<=total&&moneyTypes.filter((_,n)=>+r[3+n]>0).length===1&&moneyTypes.some((_,n)=>+r[3+n]===+r[11]))
    $('#loadRef').textContent='서식 4 교체'
+   $('#refHint').textContent=year.settlementSource?.name||'정산서 참고 중'
    $('#refRows').innerHTML=choice('refRow','해당 일자 정산 행',[['',candidates.length?'직접 입력 또는 행 선택':'일치하는 행 없음'],...candidates.map(([i,r])=>[i,r[2]+' · '+cash(+r[11])+(+r[11]!==total?' (차액 확인)':'')])],'')
    f.refRow.onchange=()=>{
+     $('#refHint').textContent=year.settlementSource?.name||'정산서 참고 중'
      if(!f.refRow.value){resetReference();return}
      const r=reference.original[+f.refRow.value],difference=total-Number(r[11])
      if(difference&&set.length!==1){resetReference();return error('합계가 다릅니다. 차액이 있는 결제는 한 건씩 분류하세요.')}
@@ -325,16 +374,38 @@ function bankBatch(list,reference){
      f.category.value=guessCategory(name.value,f.type.value)
      f.method.value=r[12];f.included.value=difference?r[11]:''
      setItems();f.review.selectedIndex=0
+     if(eventFill){f.event.value='-1';eventFill=null}
+     if(f.event.value==='-1')suggestEvent()
+   }
+   const exact=candidates.filter(([,r])=>+r[11]===total)
+   if(auto&&exact.length===1){
+    const [idx,r]=exact[0]
+    const used=expenses.some(e=>net(e)>0&&e.settlementRow?.sheet===year.settlementSource?.hash&&e.settlementRow?.index===idx)||grouped().some(g=>g.date===r[1]&&g.name===r[2]&&g.amount===total)
+    if(!used){f.refRow.value=String(idx);f.refRow.onchange();$('#refHint').textContent='일자·금액 일치 · '+(year.settlementSource?.name||'분류 확인 필요')}
    }
  }
  $('#loadRef').onclick=async()=>{
    try{
     const file=(await rpc('pick',{kind:'table'}))[0];if(!file)return
     const next=await readSettlement(file)
-    if(tidy(next.tab.rows[2][2])!==tidy(group.name)||!next.original.some(r=>r[1].startsWith(group.year+'-')))return error('연구회명과 운영 연도가 일치하는 정산서를 선택하세요.')
+    if(!sameSettlement(next))return error('연구회명과 운영 연도가 일치하는 정산서를 선택하세요.')
+    const previous=year.settlementSource
+    year.settlementSource=file
+    try{await persist()}catch(e){year.settlementSource=previous;throw e}
     if(f.refRow?.value)resetReference()
-    reference=next;$('.error').textContent='';suggestReference()
+    reference=next;$('.error').textContent='';suggestReference(true)
    }catch(e){error(e.message)}
+ }
+ let lastSelection=null,eventFill=null
+ function suggestEvent(){
+  const set=selected()
+  if(!set.length||!set.every(x=>x.kind==='출금'&&x.date===set[0].date))return
+  const related=events.map((v,n)=>[v,n]).filter(([v])=>v.date===set[0].date&&v.status!=='취소'&&
+   (!f.refRow?.value||(v.official&&f.official.value&&normalizeDoc(v.official)===normalizeDoc(f.official.value))||tidy(v.name)===tidy(name.value)))
+  if(related.length===1){
+   f.event.value=String(related[0][1]);f.event.onchange()
+   if(f.refRow?.value)eventFill={eventOnly:true}
+  }
  }
  function refresh(){
   const set=selected()
@@ -343,24 +414,40 @@ function bankBatch(list,reference){
   $('#batchPayment').hidden=action.selectedIndex!==0
   $('#batchRefund').hidden=action.selectedIndex!==4
   $('#allDay').disabled=!set.length||!set.every(x=>x.kind==='출금'&&x.date===set[0].date)
-  if(f.refRow?.value)resetReference()
-  if(set.length!==1)f.included.value=''
+  f.review.selectedIndex=0
+  const key=[...f.batch.selectedOptions].map(o=>o.value).join(',')
+  if(key===lastSelection)return
+  lastSelection=key;eventFill=null
   f.included.readOnly=set.length!==1
-  suggestReference();f.review.selectedIndex=0
+  f.event.value='-1';name.value=f.official.value=f.included.value=f.type.value=f.note.value=f.refund.value=''
+  f.category.value='일반';f.method.value='카드';setItems()
+  if(f.refRow)f.refRow.value=''
+  suggestReference(true)
+  if(!f.refRow?.value)suggestEvent()
  }
  $('#allDay').onclick=()=>{
   const day=selected()[0]?.date
   for(const opt of f.batch.options){const x=list[+opt.value];opt.selected=x.date===day&&x.kind==='출금'}
   refresh()
  }
- f.batch.onchange=action.onchange=refresh;refresh();wireOfficial(f)
+ f.batch.onchange=action.onchange=refresh;wireOfficial(f)
  f.event.onchange=()=>{
-  if(f.refRow?.value)return
+  if(f.refRow?.value){eventFill=null;return}
   const v=events[+f.event.value]
-  if(v){name.value=v.name;f.official.value=v.official||'';f.category.value=guessCategory(v.name);f.category.onchange()}
+  if(v){
+   name.value=v.name;f.official.value=v.official||'';f.category.value=guessCategory(v.name);f.category.onchange()
+   eventFill={name:name.value,official:f.official.value,category:f.category.value,type:f.type.value,item:f.item.value}
+  }else if(eventFill){
+   if(name.value===eventFill.name)name.value=''
+   if(f.official.value===eventFill.official)f.official.value=''
+   if(f.category.value===eventFill.category&&f.type.value===eventFill.type&&f.item.value===eventFill.item){
+    f.category.value='일반';f.type.value='';setItems()
+   }
+   eventFill=null
+  }
  }
  f.category.onchange=()=>{f.type.value=moneyTypes[[2,4,6,5,1][f.category.selectedIndex]]||'';setItems()}
- f.type.onchange=setItems
+ f.type.onchange=setItems;refresh()
  f.oninput=e=>{if(e.target!==f.review)f.review.selectedIndex=0}
  handle(async(d,f)=>{
    const entries=selected(),idx=val(f,'action').selectedIndex,remaining=list.filter(v=>!entries.includes(v))
@@ -381,23 +468,25 @@ function bankBatch(list,reference){
      if(!d.method||!d.name||!d.type||d.included!==''&&(entries.length!==1||+d.included>entries[0].amount))return error('지출명, 세목과 정산 포함액을 확인하세요.')
      if(entries.some(x=>year.preps.some(r=>r.date===x.date&&r.amount===x.amount)))return error('같은 날짜와 금액의 집행 준비 건이 있습니다. 기존 건을 먼저 확인하세요.')
      const v=events[d.event],ids=new Map()
+     const settlementRow=d.refRow&&year.settlementSource?{sheet:year.settlementSource.hash,index:+d.refRow,date:entries[0].date}:null
      for(const x of entries){
       const merge=!f.combine.selectedIndex&&entries.filter(y=>y.date===x.date).length>1
       if(merge&&!ids.has(x.date))ids.set(x.date,uid())
-      expenses.push({id:uid(),date:x.date,time:x.time,amount:x.amount,event:+d.event,plan:plans[v?.plan]?v.plan:plans[line?.plan]?line.plan:currentPlan?year.base:-1,page:v?.page||(!v||v.plan===line?.plan?line?.source:'')||'',item:d.item||'',name:d.name,category:d.category,type:d.type,method:d.method,official:d.official,reason:d.note,included:d.included===''?null:+d.included,bundle:merge?d.name:'',bundleId:ids.get(x.date)||'',mode:'누락 실거래',exception:'거래표에서 등록 · 건별 사전기안 확인 대기',approval:''})
+      expenses.push({id:uid(),settlementRow,bankKey:x.bankKey,date:x.date,time:x.time,amount:x.amount,event:+d.event,plan:plans[v?.plan]?v.plan:plans[line?.plan]?line.plan:currentPlan?year.base:-1,page:v?.page||(!v||v.plan===line?.plan?line?.source:'')||'',item:d.item||'',name:d.name,category:d.category,type:d.type,method:d.method,official:d.official,reason:d.note,included:d.included===''?null:+d.included,bundle:merge?d.name:'',bundleId:ids.get(x.date)||'',mode:'누락 실거래',exception:'거래표에서 등록 · 건별 사전기안 확인 대기',approval:''})
      }
     }else if(idx===4){
      const v=expenses[d.refund],x=entries[0]
      if(!v||entries.length!==1||v.amount!==x.amount||v.date>x.date||v.date===x.date&&v.time&&x.time&&v.time>x.time)return error('동일 금액의 앞선 결제 한 건과 전액 취소 입금을 연결하세요.')
-     Object.assign(v,{refund:v.amount,refundDate:x.date,refundTime:x.time,refundNote:d.note||'거래표에서 취소 입금 확인',included:null})
-    }else for(const x of entries)income.push({date:x.date,time:x.time,type:d.action,amount:x.amount,note:d.note})
+     Object.assign(v,{refund:v.amount,refundBankKey:x.bankKey,refundDate:x.date,refundTime:x.time,refundNote:d.note||'거래표에서 취소 입금 확인',included:null})
+    }else for(const x of entries)income.push({date:x.date,time:x.time,type:d.action,amount:x.amount,note:d.note,bankKey:x.bankKey})
    }
-   await commit(entries.length+'건 처리',()=>{render();if(remaining.length)bankBatch(remaining,reference)})
+   await commit(entries.length+'건 처리',()=>{render();if(remaining.length)bankBatch(remaining,reference,back);else back?.()})
  })
 }
-async function checkSheet(file){
- file??=(await rpc('pick',{kind:'table'}))[0];if(!file)return
- const {tab,original}=await readSettlement(file),rows=grouped()
+async function checkSheet(file,replace=false){
+ const saved=!file&&!replace&&await reuseSettlement()
+ file??=saved?year.settlementSource:(await rpc('pick',{kind:'table'}))[0];if(!file)return
+ const {tab,original}=saved||await readSettlement(file),rows=grouped()
  const differences=[]
  const compare=(n,k,a,b)=>{if(String(a??'')!==String(b??''))differences.push([n,k,a??'',b??''])}
  compare('기본','연구회명',group.name,tab.rows[2][2]);compare('기본','회장',group.chair,tab.rows[3][2])
@@ -408,7 +497,14 @@ async function checkSheet(file){
   const values=[i+1,a.date,a.name,...a.amounts,a.amount,a.method,a.official,a.no]
   values.forEach((v,j)=>compare(i+1,['순','일자','용도',...moneyTypes,'합계','수단','공문','증빙'][j],v,j>=3&&j<=11?Number(b[j]||0):b[j]))
  }
- popup('서식 4 대조 결과',notice('장부 '+rows.length+'행 · 파일 '+original.length+'행 · 차이 '+differences.length+'건. 기본 5항목과 집행 행 15열을 비교했습니다. 원본과 장부는 변경하지 않습니다.')+(differences.length?tabular(['순','항목','장부','파일'],differences):'')+btn('reports','마감으로 돌아가기'),'spacious')
+ const linkedSource=file.hash===year.settlementSource?.hash
+ const sourceAction=linkedSource?'분류 참고 해제':sameSettlement({tab,original})?'이 파일을 분류에도 사용':''
+ popup('서식 4 대조 결과',notice(esc(file.name)+' · 장부 '+rows.length+'행 · 파일 '+original.length+'행 · 차이 '+differences.length+'건. 기본 5항목과 집행 행 15열을 비교했습니다. 원본과 장부는 변경하지 않습니다.')+(differences.length?tabular(['순','항목','장부','파일'],differences):'')+btn('replaceSheet','다른 정산서와 비교')+(sourceAction?'<button type="button" class="btn" id="referenceToggle">'+sourceAction+'</button>':'')+btn('reports','마감으로 돌아가기'),'spacious')
+ if(sourceAction)$('#referenceToggle').onclick=()=>{
+  if(linkedSource)delete year.settlementSource
+  else year.settlementSource=file
+  return commit(linkedSource?'기존 지출은 유지하고 분류 참고를 해제했습니다.':'이 연도의 분류와 대조에 사용할 정산서를 보관했습니다.',reports)
+ }
  return differences
 }
 
@@ -435,6 +531,16 @@ function overlaps(d,pages,max){
  return pageList(pages,max).some(p=>prev.has(p))
 }
 async function receiptPages(file){
+ if(!file){
+  const saved=[...new Map(docs.filter(d=>paymentDoc(d)&&d.pages&&/\.pdf$/i.test(d.file.name)).map(d=>[d.file.hash,d.file])).values()]
+  if(saved.length){
+   popup('전표 모음 연결',form(choice('source','보관한 PDF 또는 새 파일',[...saved.map((f,i)=>[i,f.name]),['','새 PDF 선택…']],0),'쪽 연결 열기'))
+   return handle(async d=>{
+    const selected=d.source===''?(await rpc('pick',{kind:'proof'}))[0]:saved[+d.source]
+    if(selected)await receiptPages(selected)
+   })
+  }
+ }
  file??=(await rpc('pick',{kind:'proof'}))[0];if(!file)return
  const count=await rpc('pages',file),rows=grouped()
  if(!rows.length)throw Error('정산 대상인 지출을 먼저 등록하세요.')
@@ -451,7 +557,8 @@ async function receiptPages(file){
     pageList(pages,count)
     if(existing.some(t=>overlaps(t,pages,count)))return error(r.no+'에 이미 연결된 쪽이 포함돼 있습니다.')
     const target=assigned[i]
-    const item={file,links:r.indices.slice(),pages,type:r.method==='계좌이체'?'이체확인증':'영수증',status:target?.pages===pages?target.status:d.status}
+    const type=r.method==='계좌이체'?'이체확인증':'영수증'
+    const item={file,links:r.indices.slice(),pages,type,status:target?.pages===pages&&target.type===type?target.status:d.status}
     changes.push({target,item});existing.push(item)
    }
    if(!changes.length)return error('연결할 쪽을 입력하세요.')
@@ -464,7 +571,7 @@ async function receiptPages(file){
 function reconcile(){
  const recent=recentLedger.get(year)
  const rows=[...income.map(r=>[r.date+' '+(r.time||''),r.type,cash(r.amount),'','']),...expenses.map(r=>[r.date+' '+(r.time||''),r.name,'',cash(r.amount),cash(included(r))]),...expenses.filter(r=>r.refund).map(r=>[r.refundDate+' '+(r.refundTime||''),r.name+' 취소',cash(r.refund),'',''])].sort((a,b)=>String(a[0]).localeCompare(b[0]))
- popup('통장 거래 대조',form(linked(year.ledgerFiles)+notice('사본과 대조해 누락된 입금·개별 결제·환불을 확인하세요. 통장 잔액과 정산액을 각각 계산합니다.')+'<details'+(recent?' open':'')+'><summary>입출금 표와 자동 대조</summary>'+(recent?'<button type="button" id="useRecent" class="textbtn">방금 입력한 거래 '+recent.length+'건 불러오기</button>':'')+memo('bankPaste','거래일시·출금액·입금액 또는 거래일시·입출금 구분·금액을 복사하세요. 원문은 저장하지 않습니다.','',3)+'<div id="matched"></div></details><details class="bankHistory"'+(recent?'':' open')+'><summary>장부 '+rows.length+'건 · 일자별 내역</summary><div>'+tabular(['일자','내역','입금','출금','정산'],rows)+'</div></details>'+info([['계좌 잔액',cash(received()-paid())],['정산 합계',cash(sum(grouped()))]])+(group.year!==2026?choice('formChecked','2026년 양식을 올해 적용할 수 있는지 확인',['미확인','확인 완료'],year.formReview?'확인 완료':'미확인'):'')+amount('balance','통장 최종 잔액 (원)',null)+choice('checked','건별 입출금 확인',['미확인','대조 완료'],'미확인'),'대조 기록'),'wide')
+ popup('통장 거래 대조',form(btn('bankScan',ico('bank',17)+'통장 PDF 자동 대조')+linked(year.ledgerFiles)+notice('사본과 대조해 누락된 입금·개별 결제·환불을 확인하세요. 통장 잔액과 정산액을 각각 계산합니다.')+'<details'+(recent?' open':'')+'><summary>입출금 표와 자동 대조</summary>'+(recent?'<button type="button" id="useRecent" class="textbtn">방금 입력한 거래 '+recent.length+'건 불러오기</button>':'')+memo('bankPaste','거래일시·출금액·입금액 또는 거래일시·입출금 구분·금액을 복사하세요. 원문은 저장하지 않습니다.','',3)+'<div id="matched"></div></details><details class="bankHistory"'+(recent?'':' open')+'><summary>장부 '+rows.length+'건 · 일자별 내역</summary><div>'+tabular(['일자','내역','입금','출금','정산'],rows)+'</div></details>'+info([['계좌 잔액',cash(received()-paid())],['정산 합계',cash(sum(grouped()))]])+(group.year!==2026?choice('formChecked','2026년 양식을 올해 적용할 수 있는지 확인',['미확인','확인 완료'],year.formReview?'확인 완료':'미확인'):'')+amount('balance','통장 최종 잔액 (원)',null)+choice('checked','건별 입출금 확인',['미확인','대조 완료'],'미확인'),'대조 기록'),'wide')
  const paste=getForm().bankPaste
  getForm().balance.oninput=()=>{val(getForm(),'checked').selectedIndex=0}
  paste.oninput=()=>{
@@ -484,6 +591,8 @@ function reconcile(){
     const {matches,rest}=matchLedger(raw)
     if(rest.length||matches.some(a=>!a.hit))return error('표와 장부의 누락·중복 행을 확인하세요. 표를 지우면 직접 대조할 수 있습니다.')
    }
+   // A manual check supersedes the OCR count but keeps the corrections for future scans.
+   if(year.bankReview){delete year.bankReview.matched;year.bankReview.draft=false}
    year.reconciled=accountKey();year.formReview=d.formChecked==='확인 완료'
    return commit('대조 결과를 저장했습니다.',reports)
  })
@@ -513,15 +622,50 @@ function readSections(raw){
   narrative:body.filter(s=>s!==topic&&s!==purpose).concat(quotes).join('\n'),shared:lines.slice(b+1,c).join('\n'),outcomes:lines.slice(c+1).join('\n'),
   captions,activities:activities.slice(1).filter(r=>r[1]).map(r=>[period=r[0]||period,...r.slice(1).map(v=>v||'')]),posts:sharing.slice(1).filter(r=>r[0]&&r[2])}
 }
+function reportLinks(p){
+ const done=events.filter(e=>e.status==='실시').sort(byDate)
+ const taken=new Set((p.eventIds||[]).filter(Boolean))
+ return p.activities.map((row,i)=>{
+  const title=tidy(row[1]),id=p.eventIds?.[i]||''
+  const matches=done.filter(e=>!taken.has(e.id)&&title&&tidy(e.name)===title)
+  const prior=p.separateIds?.[i]||[]
+  const fresh=matches.filter(e=>!prior.includes(e.id))
+  const unique=fresh.length===1&&matches.length===1&&p.activities.filter(r=>tidy(r[1])===title).length===1
+  const stale=!!id&&!done.some(e=>e.id===id)
+  const selected=id||(unique?fresh[0].id:'')
+  const list=[['','원고에만 유지'],...done.map(e=>[e.id,e.date+' '+e.name])]
+  if(stale)list.unshift([id,'기존 일정이 미실시 상태입니다 · 다시 선택'])
+  return {matches,stale,review:stale||(!id&&fresh.length>0),html:choice('ev'+i,esc(row[0]+' · '+row[1]),list,selected)}
+ })
+}
+function relinkReport(){
+ const p=year.paper
+ if(!p?.activities?.length)return
+ const links=reportLinks(p)
+ popup('원고와 실시 일정 연결',form(notice('한 활동에 일정을 연결하면 보고서에 한 번만 표시합니다. 같은 제목이 한 쌍일 때만 미리 선택합니다. 서로 다른 활동이면 원고에만 유지하세요. 본문과 사진은 유지됩니다.')+
+  links.map(v=>v.html).join(''),'연결 저장'),'wide')
+ handle(d=>{
+  const ids=links.map((_,i)=>d['ev'+i]||''),used=ids.filter(Boolean)
+  if(new Set(used).size!==used.length)return error('한 일정을 두 행에 연결했습니다.')
+  if(used.some(id=>!events.some(e=>e.id===id&&e.status==='실시')))return error('미실시 일정을 바꾸거나 원고에만 유지하세요.')
+  if(JSON.stringify(p.eventIds)!==JSON.stringify(ids))delete year.reportReview
+  p.eventIds=ids
+  p.separateIds=reportLinks(p).map((link,i)=>ids[i]?[]:link.matches.map(e=>e.id))
+  return commit('일정 연결을 저장했습니다.',reports)
+ })
+}
 async function readReport(file){
  file??=(await rpc('pick',{kind:'table'}))[0];if(!file)return
- if(file.hash===year.paper?.file?.hash)throw Error('이미 반영한 원고입니다.')
+ if(file.hash===year.paper?.file?.hash){
+  if(year.paper.activities?.length)return relinkReport()
+  throw Error('이미 반영한 원고입니다.')
+ }
  const raw=await rpc('parse',file),src=readSections(raw)
  const photos=['HWP','HWPX'].includes(raw.format)?await rpc('reportPhotos',file):[]
  src.photos=photos.map((f,i)=>({...f,anchor:raw.anchors?.[f.name.replace(/\.[^.]+$/,'')],label:src.captions.length===photos.length?src.captions[i]:'자료 '+(i+1)}))
- const match=src.activities.map(a=>events.filter(e=>e.status==='실시'&&tidy(e.name)===tidy(a[1])))
+ const links=reportLinks(src)
  popup('기존 결과보고서와 비교',form(info([['원고 연구회명',src.name],['중심학교',src.school],['연구 주제',src.topic],['조직',src.size?.join('명 · 자문 ')+'명'],['활동',src.activities.length+'건'],['게시 기록',src.posts.length+'건'],['추출 사진',photos.length+'개']])+notice('계획과 명단은 보존합니다. 실시 일정과 연결하면 일자와 출석을 가져오고 원고의 기간과 요약을 유지합니다. 연결하지 않은 행은 보고서에만 넣습니다.')+
- src.activities.map((r,i)=>choice('ev'+i,r[0]+' · '+r[1],[['','원고에만 유지'],...events.filter(e=>e.status==='실시').map(e=>[e.id,e.date+' '+e.name])],match[i].length===1?match[i][0].id:'')).join('')+
+ links.map(v=>v.html).join('')+
  notice('추가 문안은 그대로 유지합니다. 가져온 한글 본문·사진은 공개 검토본에서 기본 제외합니다. 한글 파일의 내장 사진은 순서와 설명을 검토한 뒤 선택하세요.')+
  choice('replace','원고 적용',[['','선택하세요'],['yes',year.paper?'이전 불러온 원고 교체':'비공개 원고로 보관']]),'원고 반영'),'wide')
  handle(d=>{
@@ -530,6 +674,7 @@ async function readReport(file){
   if(new Set(eventIds.filter(Boolean)).size!==eventIds.filter(Boolean).length)return error('한 일정을 두 행에 연결했습니다.')
   if(year.paper)logChange('보고 원고 교체',year.paper.file.name,year.paper)
   year.paper={...src,file,eventIds}
+  year.paper.separateIds=reportLinks(year.paper).map((link,i)=>eventIds[i]?[]:link.matches.map(e=>e.id))
   delete year.reportReview
   year.report.shareText='';year.report.shareActivities=''
   return commit('원고와 연결을 저장했습니다.',reports)
@@ -548,9 +693,10 @@ function reportContent(){
   if(value&&src[3]&&/^\d+$/.test(src[3])&&value!==src[3])warnings.push(e.name+' · 출석 '+value+'명, 원고 '+src[3]+'명')
   rows.push([e?.period||src[0]||e?.date,e?.name||src[1],e?.brief||src[2]||e?.result||'',value||src[3]||'–',e?.channel||src[4]||''])
  }
+ const links=p.activities?reportLinks(p):[]
  for(const [i,r] of (p.activities||[]).entries()){
-  const id=p.eventIds[i],e=done.find(x=>x.id===id)
-  if(id&&!e){unlinked.push(r[1]+' · 연결한 일정의 실시 여부 확인');continue}
+  const id=p.eventIds?.[i],e=done.find(x=>x.id===id)
+  if(links[i].review)unlinked.push(r[1]+(links[i].stale?' · 연결한 일정의 실시 여부 확인':' · 같은 이름의 실시 일정과 연결 확인'))
   add(e,r)
  }
  done.filter(e=>!used.has(e.id)).forEach(e=>add(e))
@@ -605,7 +751,7 @@ function reportMarkup(pub=false,photos=[],appendix=true){
 function reportPhotos(){return activityPhotos().filter(f=>year.photoIds?.includes(f.hash))}
 function reportFields(auto){
  const u=year.report,p=year.paper||{},chair=auto.staff.find(r=>r.role==='회장')
- return (auto.unlinked.length?notice(auto.unlinked.map(esc).join('<br>')):'')+(auto.warnings.length?notice(auto.warnings.map(esc).join('<br>'))+btn('reviewReport','원고 차이와 근거 확인'):'')+btn('readReport','기존 결과보고서 한글 원고 불러오기')+
+ return (auto.unlinked.length?notice(auto.unlinked.map(esc).join('<br>')):'')+(auto.warnings.length?notice(auto.warnings.map(esc).join('<br>'))+btn('reviewReport','원고 차이와 근거 확인'):'')+btn('readReport','기존 결과보고서 한글 원고 불러오기')+(year.paper?.activities?.length?btn('relinkReport','원고와 실시 일정 연결'):'')+
  form('<details open class="entry"><summary>조직 현황과 연구 주제</summary>'+
  cols2(opt('school','중심학교명',u.school,'text','placeholder="'+esc(auto.school)+'"'),opt('writer','작성자',u.writer,'text','placeholder="'+esc(group.chair)+'"'))+
  cols2(opt('phone','연락처 · 공란은 학교전화',u.phone,'text','placeholder="'+esc(chair?.office)+'"'),choice('appendix','내부 명단·결과물 부록',[['yes','포함'],['no','제외']],u.appendix||'yes'))+
@@ -636,20 +782,30 @@ function updateClosingStep(){
  })
 }
 m.addEventListener('scroll',updateClosingStep,{passive:true})
+const reportFilters=new WeakMap()
+const categoryOfIssue=b=>b.op.startsWith('evidence:')?'증빙':b.op.startsWith('edit:money:')?'지출·기안':'입금·정산 등'
+function closingReview(blocks){
+ if(!blocks.length)return notice('기안과 증빙 확인을 마쳤습니다. 최종 서식과 발송 자료를 확인하세요.')
+ const counts=new Map()
+ for(const b of blocks)counts.set(categoryOfIssue(b),(counts.get(categoryOfIssue(b))||0)+1)
+ const pick=counts.size>1?'<select id="reviewFilter" aria-label="제출 전 확인 항목">'+options([['','전체 '+blocks.length+'건'],...[...counts].map(([k,n])=>[k,k+' '+n+'건'])],reportFilters.get(year)||'')+'</select>':''
+ return '<details open class="attention"><summary>제출 전 확인 · '+blocks.length+'건</summary>'+pick+
+  '<div class="issueLinks">'+blocks.map(b=>btn(b.op,esc(b.text)+ico('next',16),'resolveIssue')).join('')+'</div></details>'
+}
 function reports(){
  staged={}
  const rows=grouped(),blocks=closingIssues(),bal=(group.budget||0)+interest()-sum(rows),auto=reportContent()
  const ensure=(list,op)=>list.map((f,n)=>linked([f])+btn('removeCover:'+op+':'+n,'제외','textbtn')).join('')
- popup('12월 보고·마감',`<div class="grid closingBody">
- <nav class="closingNav" aria-label="보고·마감 단계">${['정산 대조','증빙 편철','결과보고','제출 보관'].map((n,i)=>btn('jump:'+i,'<i>'+(i+1)+'</i>'+n)).join('')}</nav>
+ popup('12월 보고·정산',`<div class="grid closingBody">
+ <nav class="closingNav" aria-label="보고·정산 단계">${['정산 대조','증빙 편철','결과보고','제출 보관'].map((n,i)=>btn('jump:'+i,'<i>'+(i+1)+'</i>'+n)).join('')}</nav>
  <h3>1　정산 대조</h3>${info([['지원금',cash(group.budget)],['이자·할인',cash(interest())],['순지출',cash(paid())],['정산 포함액',cash(sum(rows))+' · '+rows.length+'행'],['정산 잔액',cash(group.budget==null?null:bal)],['계좌 잔액',cash(received()-paid())],['기안 보류액',cash(expenses.filter(r=>hold(r)).reduce((t,r)=>t+net(r),0))],['연결한 증빙',docs.length+'개']])}
  ${balanceExplanation()}
- ${blocks.length?`<details open class="attention"><summary>제출 전 확인 · ${blocks.length}건</summary><div class="issueLinks">${blocks.map(b=>btn(b.op,esc(b.text)+ico('next',16),'resolveIssue')).join('')}</div></details>`:notice('기안과 증빙 확인을 마쳤습니다. 최종 서식과 발송 자료를 확인하세요.')}
+ ${closingReview(blocks)}
  <details><summary>정산 행 · 관련 공문 · 사전기안 대조</summary>${rows.map(r=>`<div class="entry"><b>${esc(r.no+' · '+r.name+' · '+r.label)}</b><p>관련 공문　${esc(r.official||'미확인')}</p>${r.indices.map(n=>btn('detail:money:'+n,esc(expenses[n].name+' · '+(expenses[n].approval||'기안 미확인')),'result')).join('')}</div>`).join('')}</details>
  <div class="links">${btn('ledger','서식 4 검토용 엑셀')+btn('checkSheet','기존 정산서와 비교')+btn('csv:money','내부 대조 원장')+btn('groups','정산 묶음 관리')}</div>
  <h3>2　증빙자료 편철</h3>
  ${notice('서명한 정산서와 통장 내역 뒤에 카드·이체 증빙, 수령부, 등록부, 강사 서류를 넣습니다. 내부공문은 별도 보관합니다.')}
- <div class="links">${btn('signed','정산 서명본 추가')+btn('bank','통장 내역 추가')+btn('reconcile','거래 대조')}</div>
+ <div class="links">${btn('signed','정산 서명본 추가')+btn('bank','통장 내역 추가')+btn('bankScan','통장 PDF 대조')+btn('reconcile','수동 대조')}</div>
  ${ensure(year.signed,'signed')+ensure(year.ledgerFiles,'ledgerFiles')}
  <details><summary>합본 구성과 선택한 쪽</summary>${bundleRows().map(r=>'<div class="entry"><b>'+esc(r.no+' · '+r.name)+'</b><br>'+r.files.map(f=>esc(f.name+' · '+(f.pages||'전체'))).join('<br>')+'</div>').join('')}</details>
  ${choice('paperStyle','합본 구성',['목차 먼저','서명본 먼저 · 구분지 5종'],year.paperStyle)}
@@ -665,6 +821,21 @@ function reports(){
  <div id="packageArea">${packagePanel(blocks,auto)}</div>
  <div class="links">${btn('finalLedger','정산서 확정 출력')+btn('finalBundle','증빙 확정 출력')+btn('submission','발송·게시 기록')+btn('archive','현재 전체 백업')}</div>
  ${year.submissions.map(s=>`<div class="entry"><b>${esc(s.date+' · '+s.state+' · '+s.code)}</b>${esc(s.note)}${linked(s.files)}</div>`).join('')}</div>`,'spacious')
+ const nav=$('.closingNav')
+ const measure=()=>m.style.setProperty('--dialog-head',m.querySelector('.dh').offsetHeight+'px')
+ measure()
+ const header=new ResizeObserver(()=>{if(!nav.isConnected){header.disconnect();return}measure()})
+ header.observe(m.querySelector('.dh'))
+ const review=$('#reviewFilter')
+ if(review){
+  const links=$('.issueLinks')
+  review.onchange=()=>{
+   reportFilters.set(year,review.value)
+   ;[...links.children].forEach((el,i)=>{el.hidden=!!review.value&&categoryOfIssue(blocks[i])!==review.value})
+   links.scrollTop=0
+  }
+  review.onchange()
+ }
  updateClosingStep()
  m.querySelector('[name=paperStyle]').onchange=e=>{year.paperStyle=e.target.value;persist()}
  const photos=[...m.querySelectorAll('[data-photo]')],all=$('#allPhotos')

@@ -36,19 +36,19 @@ function proofSummary(){
   return [{r,i,no,approval,missing,clear:!approval&&!missing.length}]
  }).sort((a,b)=>byDate(a.r,b.r)||a.i-b.i)
 }
-function summaryStrip(stats){
- return '<div class="summary flowStats">'+stats.map(([title,value],n)=>'<div><small>'+ico(['money','approval','proof','done'][n],16)+title+'</small><b>'+esc(value)+'</b></div>').join('')+'</div>'
+function summaryStrip(stats,rows){
+ return '<div class="summary flowStats">'+stats.map(([title,value],n)=>n===3?progressCell(ico('done',16)+title,esc(value),rows.filter(r=>r.clear).length,rows.length):'<div><small>'+ico(['money','approval','proof','done'][n],16)+title+'</small><b>'+esc(value)+'</b></div>').join('')+'</div>'
 }
 function proofPage(){
  const all=proofSummary(),state=evidenceView
  const kinds=evidenceColumns.filter(t=>all.some(({r,i})=>requirementsFor(r).includes(t)||documentsFor(i,t).length))
  if(!kinds.includes(state.kind))state.kind=''
  const stats=[['순지출',all.length+'건'],['기안 확인 필요',all.filter(t=>t.approval).length+'건'],['증빙 보완',all.filter(t=>t.missing.length).length+'건'],['기안·증빙 완료',all.filter(t=>t.clear).length+'건']]
- const menu=[['','증빙 업무'],['receiptPages','전표 모음 연결'],['bindLetters','내부공문 연결'],['allProof','전체 증빙 '+docs.length+'개'],['inbox','미연결 '+docs.filter(d=>!d.links.length).length+'건'],['receiptList','수령부 출력'],['reports','보고·마감']]
+ const menu=[['','증빙 업무'],['receiptPages','전표 모음 연결'],['bindLetters','내부공문 연결'],['allProof','전체 증빙 '+docs.length+'개'],['inbox','미연결 '+docs.filter(d=>!d.links.length).length+'건'],['receiptList','수령부 출력'],['reports','보고·정산']]
  $('#content').innerHTML=`<div class="page stack flowPage">
  <div class="moduleTitle"><div><h1>증빙자료</h1><p>항목을 눌러 서류를 등록하거나 검토하세요. 필요한 서류는 지출 유형에 따라 달라집니다.</p></div>
  <div class="sheetTools"><select id="evidenceMenu" aria-label="증빙 업무">${options(menu,'')}</select>${btn('attach:-1',ico('plus',17)+'증빙 등록','btn primary')}</div></div>
- ${summaryStrip(stats)}
+ ${summaryStrip(stats,all)}
  <section class="card flowCard"><div class="flowHead"><h2>${ico('grid',19)}지출별 확인 <span id="evCount"></span></h2>
  <div class="links"><select aria-label="분류" id="evStatus">${options([['','전체 상태'],'보완 필요','기안 확인','증빙 누락','검토 필요','완료'],state.status)}</select>
  <select aria-label="자료 종류" id="evKind">${options([['','모든 자료'],...kinds],state.kind)}</select>
@@ -164,9 +164,9 @@ function openQueue(key){
  const [title,list]=nextActions()[key]
  popup(title+' · '+list.length+'건','<div class="grid">'+flowActions(list)+'</div>')
 }
-function focusStrip(){
- const items=Object.entries(nextActions()).map(([key,[label,list]])=>['openQueue:'+key,label,list.length])
- items.push(['reports','정산 제출 전 확인',settlementBlocks().length])
+function focusStrip(queue=nextActions(),blocked=settlementBlocks().length){
+ const items=Object.entries(queue).map(([key,[label,list]])=>['openQueue:'+key,label,list.length])
+ items.push(['reports','정산 제출 전 확인',blocked])
  const icons=['events','approval','proof','work','closeout']
  return '<section id="workNow" aria-label="우선 확인할 업무">'+items.map(([op,label,n],i)=>btn(op,ico(icons[i],19)+'<span>'+label+'</span><b>'+n+'건</b>',n?'pending':'')).join('')+'</section>'
 }
@@ -226,7 +226,7 @@ function reviewReport(){
  popup('결과보고서 차이 확인',form(
   notice(auto.warnings.map(esc).join('<br>'))+info([['인원 기준',year.report.useCounts==='paper'?'기존 원고 표기':'명단 집계'],['계획 주제',group.topic],['원고 주제',p.topic],['보고할 주제',auto.topic]])+
   memo('reason','확인한 근거 · 변경 공문 또는 재확인 내용',prev?year.reportReview.reason:'',3)+
-  notice('인원 기준과 최종 연구 주제는 결과보고에서 고칩니다. 명단이나 선택한 기준이 달라지면 다시 확인합니다.'),'확인 기록',btn('reports','보고·마감으로 돌아가기')),'wide')
+  notice('인원 기준과 최종 연구 주제는 결과보고에서 고칩니다. 명단이나 선택한 기준이 달라지면 다시 확인합니다.'),'확인 기록',btn('reports','보고·정산으로 돌아가기')),'wide')
  handle(d=>{
   if(!d.reason.trim())return error('차이를 확인한 근거를 입력하세요.')
   if(year.reportReview)logChange('보고서 차이 확인',TODAY,year.reportReview)
@@ -235,7 +235,7 @@ function reviewReport(){
  })
 }
 function reportTasks(auto){
- const issues=auto.unlinked.map(text=>({text,op:'go:events'}))
+ const issues=auto.unlinked.map(text=>({text,op:'relinkReport'}))
  if(auto.warnings.length&&!reportChecked(auto))issues.push({text:'계획·명단과 원고의 차이 '+auto.warnings.length+'건 확인',op:'reviewReport'})
  if(!auto.rows.length)issues.push({text:'실시 활동과 결과 원고를 확인하세요.',op:'jump:2'})
  if(!auto.roster.length)issues.push({text:'회원 명단을 확인하세요.',op:'go:members'})
@@ -272,5 +272,148 @@ async function exportPackage(final){
   if(await rpc('export',payload))alert(state+' ZIP을 저장했습니다. 발송과 공개는 별도로 진행하세요.')
  }catch(e){alert('저장하지 못했습니다. '+e.message)}
  finally{document.body.inert=false}
+}
+
+// The home view is computed from the current year's records. Never store a second to-do list.
+let homeTab='first'
+const homeTabs={first:'우선 확인',approval:'사전기안',proof:'증빙자료',report:'보고서'}
+function homeBankState(){
+ const review=year.bankReview
+ if(year.reconciled&&year.reconciled===accountKey()&&year.ledgerFiles.length){
+  // Older records cannot reliably distinguish a manual check after a PDF review.
+  const current=review?.draft===false&&review.matched===expenses.length+income.length+expenses.filter(r=>r.refund).length&&
+   review.files?.length===year.ledgerFiles.length&&review.files.every(h=>year.ledgerFiles.some(f=>f.hash===h))&&
+   historyLog.some(r=>r.type==='통장 PDF 대조 완료'&&r.at?.startsWith(review.date))
+  return {ok:true,text:(current?'통장 '+review.matched+'건 ':'')+'대조 완료'}
+ }
+ return {ok:false,text:review?.draft?'대조 진행 중':year.reconciled?'다시 대조':income.length||expenses.length?'대조 필요':'입출금 기록 없음'}
+}
+function homeNumbers(){
+ const bank=homeBankState(),paidTotal=paid(),budget=group.budget
+ const over=budget!=null&&paidTotal>budget,refund=sum(expenses,'refund')
+ const allocation=budget==null?'편성 전':listSum(year.items)!==budget?'항목별 편성 확인':'선정 지원금'
+ const data=[
+  ['budget','money','편성 예산',budget,allocation,'go:money'],
+  ['spent','proof','순지출',paidTotal,over?'편성액 대비 +'+cash(paidTotal-budget):refund?'취소 '+cash(refund)+' 반영':'취소·환불 반영','go:transactions'],
+  ['settled','closeout','정산액',sum(grouped()),interest()?'이자·할인 '+cash(interest()):'정산서 포함액','reports'],
+  ['balance','bank','계좌 잔액',received()-paidTotal,bank.text,'reconcile']
+ ]
+ return '<section class="homeNumbers card" aria-label="예산과 정산 요약">'+data.map(([id,icon,title,v,desc,op])=>{
+   const style=id==='balance'&&bank.ok?'verified':(id==='spent'&&over||id==='budget'&&allocation!=='선정 지원금')?'attentionText':''
+   return '<button data-summary="'+id+'" data-act="'+op+'"><span class="row">'+ico(icon,19)+title+'</span><strong>'+(v==null?'미정':v.toLocaleString('ko-KR')+'<em>원</em>')+'</strong><small class="'+style+'">'+(style==='verified'?ico('done',16):'')+desc+'</small></button>'
+ }).join('')+'</section>'
+}
+function homeLists(){
+ const q=nextActions(),urgent=[],routine=[],difference=[],unassigned=[]
+ const approval=q.approval[1].map(([op,name,desc])=>{
+  const prep=op.startsWith('prep:'),index=+op.split(':').at(-1)
+  return {op:(prep?'checkPrep:':'checkApproval:')+index,date:(prep?year.preps:expenses)[index].date,name,desc,tag:'기안',cta:'기안 확인'}
+ }).sort(byDate)
+ const proof=q.proof[1].map(([op,name,desc])=>({op,name,desc,date:expenses[+op.split(':')[1]].date,tag:'증빙',cta:'증빙 확인'})).sort(byDate)
+ const work=q.work[1].map(([op,name,desc])=>({op,name,desc,tag:'수합',cta:'자료 검토'}))
+ const closing=stageIndex()===3,hasItems=year.items.some(v=>!v.archived&&v.name)
+ const auto=reportContent()
+ const report=reportTasks(auto).filter(r=>r.op!=='openQueue:work').map(r=>{
+   const compare=r.op==='reviewReport'&&auto.size&&year.paper?.size&&auto.size.join()!==year.paper.size.join()
+   return {tag:'보고서',op:r.op.startsWith('jump:')?'reportPart:2':r.op,
+    name:compare?'결과보고서 회원 수 대조':r.text,cta:compare?'명단 비교':'보고서 확인',
+    desc:compare?'명단 '+auto.size[0]+'명 · 원고 '+year.paper.size[0]+'명'+(auto.size[1]!==year.paper.size[1]?' · 자문 '+auto.size[1]+'명 / '+year.paper.size[1]+'명':''):'결과보고'}
+ })
+ const issues=closingIssues()
+ const ready=new Set(q.approval[1].map(([op])=>op))
+ tasks.forEach((t,index)=>{
+  if(t.done||t.kind==='proof'&&t.auto||t.setup&&ready.has(t.setup))return
+  if(t.auto&&t.kind==='work')return
+  const init=!!t.setup&&!/^(prep|orders):/.test(t.setup)
+  const row={op:t.setup||'detail:task:'+index,name:t.name,desc:t.context||(!t.setup?stamp(t.date)+' 마감':'연구회 운영'),
+   tag:init?'설정':cat[t.kind]||'할 일',cta:init?'설정 확인':'열기',date:t.date,check:!t.auto?index:null}
+  if(!t.setup&&t.date<=TODAY||init)urgent.push(row)
+  else if(!t.auto||t.setup)routine.push(row)
+ })
+ const byDue=(a,b)=>Number(b.date===TODAY)-Number(a.date===TODAY)||byDate(a,b)
+ routine.sort(byDate)
+ expenses.forEach((r,n)=>{
+  if(!net(r))return
+  if(included(r)!==net(r)&&!r.reason?.trim())difference.push({date:r.date,op:'explain:'+n,name:r.name,tag:'차액',cta:'근거 확인',
+   desc:short(r.date)+'  ·  결제 '+cash(r.amount)+'  ·  정산 제외 '+cash(net(r)-included(r))})
+  if(!r.split&&hasItems&&(!r.item||accountLine(r)==='other'))unassigned.push({date:r.date,op:'assignLine:'+n,name:r.name,tag:'예산',cta:'항목 선택',
+   desc:short(r.date)+'  ·  '+cash(net(r))+'  ·  운영 항목 미지정'})
+ })
+ const otherWork=[]
+ work.forEach(row=>{
+  // A submitted document awaiting review is not an overdue submission.
+  const [,i,j]=row.op.split(':')
+  const task=works[i],received=task.parts[j].state==='검토 중'
+  row.date=task.date
+  if(!received&&row.date<=TODAY)urgent.push(row)
+  else otherWork.push(row)
+ })
+ urgent.sort(byDue)
+ const groups=[difference.sort(byDate),approval,proof,unassigned.sort(byDate),...(closing?[report]:[]),routine,otherWork.sort(byDate)]
+ const first=urgent.slice()
+ // Interleave categories so a run of identical missing receipts cannot hide all other tasks.
+ for(let n=0;groups.some(rows=>rows.length>n);n++)for(const rows of groups)if(rows[n])first.push(rows[n])
+ return {first,approval,proof,report,q,issues}
+}
+function homeRows(rows){
+ return rows.map(({tag,op,name,desc,cta,check})=>'<div class="taskline reviewLine">'+
+  (check!=null?'<button class="check" data-act="check:'+check+'" role="checkbox" aria-checked="false" aria-label="'+esc(name)+' 완료"></button>':'')+
+  '<button class="reviewAction" data-act="'+op+'"><span class="workTag" data-kind="'+esc(tag)+'">'+esc(tag)+'</span>'+
+  '<span class="reviewInfo"><b>'+esc(name)+'</b><small>'+esc(desc)+'</small></span>'+
+  '<span class="reviewCta">'+esc(cta)+ico('next',16)+'</span></button></div>').join('')||notice('이 목록에서 확인할 일이 없습니다. 전체 보기에서 다른 업무를 확인하세요.')
+}
+function homeReview(){
+ const lists=homeLists(),rows=lists[homeTab],keys=Object.keys(homeTabs)
+ const tabs=keys.map(k=>'<button role="tab" id="ht-'+k+'" aria-controls="homePanel" aria-selected="'+(homeTab===k)+'" tabindex="'+(homeTab===k?0:-1)+'" data-act="homeTab:'+k+'">'+homeTabs[k]+'</button>').join('')
+ const title=homeTab==='first'?(stageIndex()===3?'마감 전 확인할 일':'오늘 확인할 일'):homeTabs[homeTab]+' 확인'
+ return '<section class="tasks panel card homeTasks"><div class="head"><h2>'+title+'</h2><div class="row">'+mini('add:task','plus','할 일 추가')+
+  btn('homeAll','전체 보기 '+ico('next',16),'textbtn')+'</div></div>'+
+  '<div id="homeTabs" role="tablist" aria-label="업무 선택">'+tabs+'</div><select id="homeChoice" aria-label="업무 선택">'+options(Object.entries(homeTabs),homeTab)+'</select>'+
+  '<div id="homePanel" role="tabpanel" aria-labelledby="ht-'+homeTab+'">'+homeRows(rows.slice(0,4))+'</div>'+
+  '<div class="homeFoot">'+btn('go:task','할 일 목록','textbtn')+
+  btn('openQueue:work','수합 '+final()+'/'+requirements().length,'textbtn')+
+  btn('openQueue:proof','증빙 보완 '+lists.proof.length+'건','textbtn')+
+  btn('reports','정산 확인 '+lists.issues.length+'건','textbtn')+'</div></section>'
+}
+function homeAll(){
+ const lists=homeLists(),rows=lists[homeTab]
+ popup(homeTabs[homeTab]+' · '+rows.length+'건',focusStrip(lists.q,lists.issues.length)+
+  '<div class="homeAll">'+homeRows(rows)+'</div><div class="links">'+btn('go:task','할 일 목록과 완료 기록')+btn('go:work','결과물 수합')+btn('reports','보고·정산')+'</div>','wide')
+ guardHomeLinks(m)
+}
+function changeHomeTab(key,control){
+ if(!Object.hasOwn(homeTabs,key))return
+ homeTab=key
+ const old=$('.homeTasks')
+ if(!old)return
+ old.outerHTML=homeReview()
+ guardHomeLinks($('.homeTasks'))
+ $(control==='select'?'#homeChoice':'#ht-'+key)?.focus({preventScroll:true})
+}
+function focusExpense(index,field,prep=false){
+ if(!(prep?year.preps:expenses)[index])return
+ if(prep)expenseEditor(undefined,undefined,{},index)
+ else expenseEditor(index)
+ const input=getForm().elements.namedItem(field)
+ if(!input)return
+ const extra=input.closest('details')
+ if(extra)extra.open=true
+ input.focus({preventScroll:true})
+ input.scrollIntoView({block:'center'})
+}
+function guardHomeLinks(container){
+ const origin=year
+ for(const node of container.querySelectorAll('[data-act]')){
+  const [kind,key,index]=node.dataset.act.split(':')
+  const source=()=>kind==='detail'?db[key]?.[+index]:kind==='edit'?db[key]?.[+index]:
+   kind==='analyze'?plans[+key]:['explain','assignLine','evidence','checkApproval'].includes(kind)?expenses[+key]:kind==='check'?tasks[+key]:
+   ['prep','checkPrep'].includes(kind)?year.preps[+key]:kind==='collect'?works[+key]?.parts?.[+index]:kind==='orders'?orders[+key]:null
+  const item=source()
+  if(!item&&kind!=='day')continue
+  node.addEventListener('click',e=>{
+   if(origin===year&&item===source()&&root.years[root.active]===origin)return
+   e.stopPropagation();end();bind();render();notify('기록이 바뀌어 목록을 갱신했습니다. 다시 선택하세요.')
+  })
+ }
 }
 

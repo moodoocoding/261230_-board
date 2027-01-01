@@ -21,6 +21,108 @@ try{
  check((await rpc('load')).draft.step===2,'중단 지점 저장')
  await submit();await submit()
  check(year.members.length===19&&group.year===2026&&year.alloc.join()==='0,560000,750000,0,250000,40000,900000,0','자동 편성과 8개 세목 합계')
+ check(document.querySelectorAll('.homeNumbers [data-summary]').length===4&&$('.homePage .land')&&!$('.homePage .metrics'),'A안 연간 배너와 네 금액 요약')
+ check(homeBankState().text==='입출금 기록 없음'&&$('[data-summary=budget]').innerText.includes('2,500,000'),'거래 전 장부와 계획서 예산 연동')
+ // Keep these scenarios outside the active year and the persistent test data.
+ {
+  year.ledgerFiles.push({...originalFixture,name:'읽을 수 없는 파일.pdf'})
+  try{
+   await scanBank()
+   check(m.innerText.includes('장부는 그대로입니다.')&&!$('#confirmScan')&&!year.reconciled,'지원하지 않는 파일에서 대조 중단 · 장부 보존')
+  }finally{year.ledgerFiles.pop();end()}
+  const keep=[income,expenses],date='2026-05-04'
+  try{
+   income=[{date,type:'지원금',amount:10000}]
+   expenses=[{date,name:'회의',time:'10:00:01',amount:4000,refund:4000,refundDate:date,refundTime:'10:40:02'},
+    {date,name:'자료',time:'10:00:03',amount:4000}]
+   const rows=[['09:00:00','입금',10000,10000],['10:00:01','출금',4000,6000],['10:00:03','출금',4000,2000],['10:40:02','입금',4000,6000]]
+    .map(([time,kind,amount,balance])=>({date,time,kind,amount,balance})).reverse()
+   const change=(i,values)=>compareBank(rows.map((r,j)=>j===i?{...r,...values}:r))
+   const result=compareBank(rows)
+   check(result.ready&&result.matched===4&&result.checks[1].hit.name==='자료','통장 PDF 역순 거래 · 동일 금액 시각 식별 · 환불 대조')
+   check(!change(1,{amount:4001}).ready&&change(1,{amount:4001}).rest.length===1,'통장 1원 차이와 장부 미대조 감지')
+   check(!change(1,{balance:1999}).ready&&!change(0,{balance:5999}).ready,'중간 잔액과 최종 잔액 모두 검증')
+   check(!change(2,{time:'10:00:02'}).ready&&!change(2,{kind:'입금'}).ready,'거래 시각과 입출금 구분 오류 감지')
+   check(!change(0,{warning:'금액'}).ready&&change(0,{warning:'금액',checked:true}).ready,'불확실한 금액은 원본 확인 전 완료 금지')
+   check(change(1,{inferred:'잔액'}).ready&&!change(0,{inferred:'잔액'}).ready&&!change(3,{inferred:'금액'}).ready,'추정 금액·잔액의 전후 검산 조건')
+   check(!change(1,{amount:null}).ready&&!change(0,{time:''}).ready&&!change(0,{date:''}).ready,'숫자와 일시 판독 불가 감지')
+   check(!compareBank([rows[1],...rows]).ready&&compareBank([{...rows[1],excluded:'중복 쪽'},...rows]).ready,'같은 행 중복 판독 방지 · 사유 있는 중복 제외')
+   check(!compareBank(rows.slice(1)).ready&&!change(2,{excluded:'제외'}).ready,'통장에서 빠진 장부 내역 확인')
+   check(sameScanFields({...rows[1],time:'10:00:03'},bankFields(rows[1]))&&!sameScanFields(rows[0],rows[1]),'사본 재대조 시 속성 순서와 무관하게 원래 값 확인')
+   expenses.forEach(r=>r.time='')
+   check(!compareBank(rows).ready,'시각 없는 동액 지출은 임의로 연결하지 않음')
+  }finally{[income,expenses]=keep}
+ }
+ // Post through the actual dialogs; restore the isolated test year for subsequent workflows.
+ {
+  const base=structuredClone(root),day='2026-05-04'
+  const rows=[['08:00:01','입금',8000,8000],['09:00:02','출금',3000,5000],['10:01:00','입금',3000,8000],
+   ['11:00:03','출금',2000,6000]].map(([time,kind,amount,balance],i)=>({key:'test/0/'+i,place:'1쪽 '+(i+1)+'행',date:day,time,kind,amount,balance}))
+  const entry=i=>m.querySelector('[data-register="'+i+'"]')
+  const blocked=async data=>{try{await submit(data);return false}catch{return !!$('.error')?.textContent}}
+  try{
+   events.push({date:'2026-05-02',name:'자료 협의회',status:'실시',official:'행사-88',plan:0,page:'4쪽'})
+   const event=events.length-1
+   showScan([],rows)
+   check(!!$('#scanBatch'),'통장에만 있는 여러 거래 분류 가능')
+   const originalConfirm=window.confirm
+   try{window.confirm=()=>true;await $('#scanBatch').onclick()}finally{window.confirm=originalConfirm}
+   check(getForm().batch.options.length===4&&!!$('#backToScan')&&!income.length&&!expenses.length,'분류 전 거래를 쓰지 않고 건수만 확인')
+   await act('close')
+   check(!!entry(0)&&year.bankReview?.draft,'분류 닫기 후 통장 검토로 돌아가기')
+   delete year.bankReview
+   check(entry(0)&&entry(1)&&entry(2)&&entry(3),'통장만 있는 네 건에 각각 입금·지출 버튼 표시')
+   check($('.scanRing b').textContent==='0%'&&$('.scanStatus').innerText.includes('4건 확인 필요'),'최초 대조 진행률과 남은 건수 표시')
+   $('[data-scan="1"]').click()
+   check(!!$('#scanBack')&&!$('.scanList').offsetHeight&&$('#confirmScan').disabled,'원본 확인 화면에서 거래 목록·완료 버튼 숨김')
+   await act('close')
+   check(!!entry(1)&&!$('#scanBack')&&$('.scanList').offsetHeight>0,'원본 검토 닫기 후 같은 대조 목록 복귀')
+   entry(0).click();await act('close')
+   check(!income.length&&entry(0)&&!year.bankReview,'등록 창 닫기 시 원래 목록으로 복귀')
+   entry(0).click()
+   check(await blocked({type:''})&&!income.length,'세입 구분 미선택 방지')
+   await submit({type:'지원금'})
+   check(!entry(0)&&income[0].amount===8000&&income[0].time==='08:00:01'&&income[0].date===day&&year.bankReview.draft&&!year.reconciled,'입금 원본 값 보존 · 대조 완료는 별도 확인')
+   entry(1).click()
+   const f=getForm()
+   f.event.value=event;f.event.onchange()
+   check(f.date.value===day&&val(f,'name').value==='자료 협의회'&&f.official.value==='행사-88'&&f.page.value==='4쪽','일정과 다른 결제일 유지 · 일정명과 계획서 자동 반영')
+   const d={method:'카드',type:moneyTypes[2],approval:'학교-900',approved:'결재 완료',approvedOn:'2026-05-01'}
+   check(await blocked({...d,approval:''})&&await blocked({...d,approvedOn:'2026-05-05'})&&!expenses.length,'기안 미등록과 사후결재 지출 차단')
+   check(await blocked({...d,approvedOn:day})&&!expenses.length,'당일 결재 시 선후 근거 확인')
+   await submit({...d,date:'2026-05-10',amount:'9900'})
+   check(expenses[0].date===day&&expenses[0].amount===3000&&expenses[0].time==='09:00:02'&&expenses[0].event===event&&!entry(1),'통장 금액·시각 잠금 · 등록 직후 장부 일치')
+   entry(2).click();getForm().type.value='취소·환불';getForm().type.onchange()
+   check(await blocked({payment:''})&&!expenses[0].refund,'원거래 없는 환불 금지')
+   await submit({payment:'0'})
+   check(expenses[0].refund===3000&&expenses[0].refundTime==='10:01:00'&&income.length===1&&paid()===0,'취소 입금 한 번만 계산')
+   year.preps.push({...d,id:uid(),date:day,amount:2000,event,plan:0,page:'4쪽',name:'준비 지출',category:kinds[0],approval:'학교-902',official:'행사-88'})
+   entry(3).click()
+   check(getForm().bankPrep.value===''&&await blocked({...d,name:'지출',approval:'학교-901'}),'같은 날 같은 금액의 집행 준비 확인')
+   getForm().bankPrep.value='0';getForm().bankPrep.onchange()
+   check(await blocked({approval:'학교-0900호'})&&year.preps.length===1,'기존 기안번호 중복 시 예정 건 유지')
+   await submit({approval:'학교-902'})
+   check(!year.preps.length&&expenses[1].approval==='학교-902'&&expenses[1].time===rows[3].time&&year.bankReview.matched===4&&compareBank(rows).ready,'준비 건을 실제 지출로 전환하고 즉시 4건 재대조')
+   check($('.scanRing b').textContent==='100%'&&$('.scanStatus').innerText.includes('대조 기록 가능')&&$('.scanValue.equal b').textContent==='0원','대조 대상 일치와 잔액 차이 표시')
+   const saved=(await rpc('load')).years['2026']
+   check(saved.money.length===2&&saved.income.length===1&&!saved.reconciled&&!entry(3),'장부 저장과 대조 완료 분리 · 일치한 행 재등록 방지')
+   check(!homeBankState().ok&&homeBankState().text==='대조 진행 중','통장 중간 저장 후 대조 미완료')
+   const file=(await rpc('test',{action:'mockPdf',ref:600,number:1}))[0]
+   showScan([file],rows)
+   try{window.confirm=()=>true;await $('#confirmScan').onclick()}finally{window.confirm=originalConfirm}
+   end()
+   check(homeBankState().text==='통장 4건 대조 완료'&&paid()===2000&&sum(grouped())===2000,'PDF 대조 건수와 취소 차감 · 정산 합계')
+   reconcile();await submit({checked:'대조 완료',balance:'6000'});end()
+   check(homeBankState().text==='대조 완료'&&!year.bankReview.matched,'수동 대조 시 이전 PDF 건수 해제')
+   expenses[1].date='2026-05-03'
+   check(homeBankState().text==='다시 대조','기록 변경 후 재대조 표시')
+   showScan([],rows)
+   check(!entry(3)&&!compareBank(rows).ready,'원본 행에 연결한 장부가 바뀌어도 중복 추가 금지')
+   const bad=rows.map((r,i)=>i===3?{...r,warning:'금액',key:'다른 파일'}:r)
+   showScan([],bad)
+   check(!entry(3)&&!$('#scanBatch'),'판독 미확인 행은 등록 금지')
+  }finally{end();root=base;bind(true);await persist();render()}
+ }
  const excel=(await rpc('test',{action:'fixture',format:'xlsx'}))[0]
  await importScreen(excel);await submit()
  check(members.length===19&&members[2].contact==='000-0000-0002','엑셀 XLSX 명단 보완·앞자리 0 유지')
@@ -101,6 +203,8 @@ try{
  check(document.querySelectorAll('#budgetChildren .budgetChild').length===2,'예산 현황과 세부내역 메뉴')
  go('transactions')
  const posted=journalRows()
+ const header=$('.journalGrid th.journalAmount'),cell=$('.journalEntry td.journalAmount')
+ check(header?.textContent==='금액'&&cell?.cellIndex===header.cellIndex&&cell.textContent===wonDigits(posted[0].amount)&&getComputedStyle(cell).backgroundColor!==getComputedStyle(cell.previousElementSibling).backgroundColor,'세부내역 금액 열만 강조 · 일치하는 실제 거래금액 표시')
  check(posted.length===income.length+expenses.length+1&&document.querySelectorAll('.journalEntry').length===posted.length,'실입금·결제·환불 한 건씩 표시')
  check(posted.every((r,i)=>!i||byDate(posted[i-1],r)<=0)&&posted.some(r=>r.code==='취소·환불'&&r.amount===110000),'날짜순 처리와 취소 입금')
  check(sum(posted.filter(r=>r.flow==='세입'))-sum(posted.filter(r=>r.flow==='세출'))===0&&received()-paid()===0&&sum(grouped())===2503000,'장부 잔액 0원과 정산액 분리')
@@ -223,6 +327,78 @@ try{
  await rpc('export',{name:'sections',kind:'bundle',layout:'official',rows:bundleRows(),year:2026,state:'검토용'})
  await rpc('pdf',{name:'activity',body:reportMarkup(false,activityPhotos()),photos:activityPhotos(),includePhotos:true,privateDraft:true})
  check(true,'구분지 합본과 선택 사진 인쇄')
+ {
+  const event=events.find(e=>e.status==='실시')
+  year.paper={activities:[['기간',event.name,'원고 설명','', '']],eventIds:[''],photos:[],posts:[]}
+  check(reportContent().unlinked.length===1&&reportContent().rows.length===2,'나중에 생긴 실시 일정과 원고 중복 경고')
+  relinkReport();await submit();end()
+  check(reportContent().rows.length===1&&year.paper.eventIds[0]===event.id,'원고를 다시 읽지 않고 한 활동으로 연결')
+  relinkReport();await submit({ev0:''});end()
+  check(!reportContent().unlinked.length&&reportContent().rows.length===2,'동일 제목을 별개 활동으로 명시한 선택 유지')
+  const amb={activities:[['',event.name],['',event.name]]}
+  check(reportLinks(amb).every(r=>!r.html.includes('value="'+event.id+'" selected')),'중복된 원고 제목 자동 연결 금지')
+  year.paper.eventIds=[event.id];event.status='취소'
+  check(reportContent().unlinked.length===1&&reportContent().rows.length===1,'연결된 일정 취소 시 원고 행 보존과 확인 요청')
+  event.status='실시';delete year.paper
+  const letter=docs.find(d=>d.type==='내부공문'&&docNumber(d.file)==='교무-200'),size=docs.length
+  letter.links.pop()
+  await bindLetters([]);await submit()
+  check(docs.length===size&&letter.links.length===2&&letter.exclude&&batch.every(x=>!x.approval),'기존 내부공문 재연결 시 중복과 자동 결재 방지')
+  await receiptPages();await submit()
+  check(getForm().page0.value==='1-2'&&getForm().page1.value==='3','보관 전표 쪽 범위 재사용')
+  await submit()
+  check(docs.length===size,'저장된 전표 재확인 후 중복 없음')
+  const lines=['강사료','원고료','인쇄비','소모품 구입비'].map((name,i)=>({name,code:i<2?moneyTypes[1]:moneyTypes[6]}))
+  check(proposedItem(lines,moneyTypes[1],kinds[4],'강사비 지급')===lines[0]&&proposedItem(lines,moneyTypes[6],kinds[2],'소모품 구입')===lines[3]&&!proposedItem(lines,moneyTypes[1],kinds[4],'연수 비용'),'같은 세목의 운영 항목 구분 및 불명확한 용도 보류')
+  const date='2026-12-23',money=(id,index)=>({id,name:id,amount:1234,method:'카드',date,type:moneyTypes[2],settlementRow:{date,sheet:'test',index}})
+  expenses.push(money('두번째',1),money('첫번째',0))
+  check(grouped().filter(o=>o.date===date&&o.amount===1234).map(o=>o.name).join()==='첫번째,두번째','같은 날 역순 등록해도 서식 4 순서로 출력')
+  expenses.splice(-2)
+  bankBatch([{kind:'출금',date:event.date,amount:3214,time:'11:01:02'}])
+  const f=getForm();f.batch.options[0].selected=true;f.batch.onchange()
+  f.event.value=String(events.indexOf(event));f.event.onchange()
+  check(val(f,'name').value===event.name,'일정에서 거래표의 지출명 제안')
+  f.event.value='-1';f.event.onchange()
+  check(!val(f,'name').value&&!f.official.value&&!f.type.value,'일정 연결 해제 시 자동 입력된 근거와 분류 제거')
+  end()
+  const row=['1',date,'용도',0,0,1234,0,0,0,0,0,1234,'카드','시험-456','']
+  const select=(original,amount=1234)=>{
+   bankBatch([{kind:'출금',date,amount,time:'22:10:09'}],{original})
+   const f=getForm();f.batch.options[0].selected=true;f.batch.onchange()
+   return f
+  }
+  let formTest=select([row])
+  check(formTest.refRow.value==='0'&&val(formTest,'name').value==='용도'&&!formTest.review.selectedIndex,'정확한 분류 한 건 제안 후 확인 대기')
+  formTest.batch.options[0].selected=false;formTest.batch.onchange()
+  check(!val(formTest,'name').value&&!formTest.official.value&&!formTest.item.value,'거래 선택 해제 시 이전 값 제거')
+  end()
+  check(!select([row,row]).refRow.value&&!select([row],1300).refRow.value,'여러 후보 또는 차액이 있는 행은 직접 선택')
+  end()
+ }
+ // Dashboard projections in this block are discarded before restoring the original fixture.
+ {
+  const last=expenses.length-1
+  const pair=homeLists().approval.filter(r=>r.op==='checkApproval:'+last||r.op==='checkApproval:'+(last-1))
+  check(pair.length===2&&pair[0].op!==pair[1].op,'동일 날짜·금액·이름인 두 지출의 기안 별도 유지')
+  Object.assign(expenses[last],{included:3000,item:'',reason:''})
+  bind();go('home')
+  check(homeLists().first.some(r=>r.op==='assignLine:'+last),'세목 추정과 직접 지정한 운영 항목 구분')
+  await act('explain:'+last)
+  check(document.activeElement.name==='reason'&&val(getForm(),'name').value===expenses[last].name,'해당 지출 차액 사유 칸 펼치기')
+  end()
+  await act('assignLine:'+last)
+  check(document.activeElement.name==='item','세목과 구별하여 운영 항목에 초점')
+  end()
+  group.budget=null;render()
+  check($('[data-summary=budget]').innerText.includes('미정'),'편성 전 예산 미정')
+  group.budget=0;render()
+  check($('[data-summary=budget] strong').textContent==='0원','예산 0원과 미정 구분')
+  homeTab='proof';pick='2026-04-20'
+  root.years['2025']=blank({...group,year:2025,start:'2025-03-01',finish:'2025-12-31'})
+  root.active='2025';bind(true);render()
+  check(homeTab==='first'&&pick==='2025-03-01'&&$('.campus .dt').textContent.includes('2025년'),'지난 운영 연도와 달력·탭 초기화')
+  check(!homeLists().approval.length&&!homeLists().proof.length&&homeBankState().text==='입출금 기록 없음','다른 연도 거래 미노출')
+ }
  root=preserved;bind(true);await persist()
  check(!recentLedger.has(year),'교체된 데이터에 이전 거래표를 표시하지 않음')
  const actualRoot=clone(root)

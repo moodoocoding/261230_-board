@@ -21,6 +21,13 @@ function proposedItem(items,code,category,name=''){
  const candidates=items.filter(v=>v.code===code&&code&&!v.archived)
  const named=candidates.filter(v=>tidy(v.name)&&tidy(v.name)===tidy(name))
  if(named.length===1)return named[0]
+ // A single settlement category can include several budget lines, e.g. instructor and manuscript fees.
+ const purposes=['강사','원고','소모품','인쇄','제본'].filter(word=>tidy(name).includes(word))
+ if(purposes.length){
+  const lines=candidates.filter(v=>purposes.every(word=>tidy(v.name).includes(word)))
+  if(lines.length===1)return lines[0]
+  if(purposes.length>1||candidates.some(v=>/강사|원고|소모품|인쇄|제본/.test(v.name)))return
+ }
  if(candidates.length!==1)return
  const one=candidates[0]
  if(category==='AI·서비스'&&/시설|공간|장소|대관|차량/.test(one.name))return
@@ -67,7 +74,7 @@ function sheetRow(v){
  <td>${item&&!v.archived?`<button class="rowAdd" data-act="lineExpense:${v.i}" aria-label="${name} 지출 추가" title="${name} 지출 추가">${ico('plus',16)}<span>지출</span></button>`:item?'':btn('assignLines','연결','textbtn')}</td></tr>`
 }
 function budgetMenu(){
- const tools=[['','예산 업무'],['deposits','입금 관리'],['prepList','집행 준비 '+year.preps.length+'건'],['orders','구매·수령'],['receiptList','수령부 출력'],['bankEntry','거래표 입력'],['groups','정산 묶음'],['reports','정산·출력']]
+ const tools=[['','예산 업무'],['deposits','입금 관리'],['prepList','집행 준비 '+year.preps.length+'건'],['orders','구매·수령'],['receiptList','수령부 출력'],['bankScan','통장 PDF 대조'],['bankEntry','거래표 입력'],['groups','정산 묶음'],['reports','정산·출력']]
  return `<select aria-label="예산 업무" id="budgetTools">${options(tools,'')}</select>`
 }
 function wireBudgetMenu(){
@@ -90,7 +97,7 @@ function moneyPage(){
  return `<div class="page stack moneyPage">
  <div class="moduleTitle"><div><h1>예산 현황</h1><p>편성액을 직접 수정하거나 항목을 선택해 지출 내역을 확인하세요.</p></div>
  <div class="sheetTools">${budgetMenu()}${btn(add,ico('plus',18)+'지출 등록','btn primary')}</div></div>
- <div class="summary">${stats.map(([k,v],n)=>`<div><small>${ico(['money','trend','clock','list','bank'][n],16)}${k}</small><b class="${v<0?'deficit':''}">${k==='계좌 잔액'&&!income.length?btn('deposits','입금 등록','textbtn'):cash(v)}</b></div>`).join('')}</div>
+ <div class="summary">${stats.map(([k,v],n)=>n===1&&cap>0?progressCell(ico('trend',16)+k,cash(v),v,cap):`<div><small>${ico(['money','trend','clock','list','bank'][n],16)}${k}</small><b class="${v<0?'deficit':''}">${k==='계좌 잔액'&&!income.length?btn('deposits','입금 등록','textbtn'):cash(v)}</b></div>`).join('')}</div>
  ${cap!=null&&(interest()||paid()!==sum(grouped()))?'<div class="reconcileBar">지원금 '+cash(cap)+' + 이자·할인 '+cash(interest())+' − 정산 포함액 '+cash(sum(grouped()))+' <b>정산 잔액 '+cash(cap+interest()-sum(grouped()))+'</b>'+btn('reports','차액 확인','textbtn')+'</div>':''}
  <section class="card budgetSheet">
 
@@ -300,7 +307,7 @@ function journalPage(){
  ${btn('clearJournal','필터 해제','textbtn')}${btn('csv:transactions','CSV 저장','btn')}<button type="button" id="wideBook" aria-pressed="${wideBook}" title="표 크게 보기 전환 (Esc)" class="btn">${wideBook?'기본 보기':'표 크게 보기'}</button>
  </div>
  <div class="bookViewport" tabindex="0" aria-label="세입 및 세출 거래 목록">
- <table class="journalGrid" aria-label="예산지출 세부내역"><thead><tr>${journalCols.map((h,n)=>n===4?`<th scope="col" aria-sort="${j.desc?'descending':'ascending'}"><button type="button" id="dateOrder">일시 ${j.desc?'↓':'↑'}</button></th>`:`<th scope="col">${h}</th>`).join('')}</tr></thead>
+ <table class="journalGrid" aria-label="예산지출 세부내역"><thead><tr>${journalCols.map((h,n)=>n===4?`<th scope="col" aria-sort="${j.desc?'descending':'ascending'}"><button type="button" id="dateOrder">일시 ${j.desc?'↓':'↑'}</button></th>`:`<th scope="col"${h==='금액'?' class="journalAmount"':''}>${h}</th>`).join('')}</tr></thead>
  <tbody id="journalBody"></tbody></table></div>
  <div class="bookNote"><b id="journalCount"></b><span>환불은 처리일의 세입에 포함합니다. 금액 단위는 원입니다.</span></div>
  </section></div>`
@@ -316,7 +323,7 @@ function journalRow(r,i){
  <td>${show(r.item)}</td><td>${dateLabel}${r.time?'<small>'+esc(r.time)+'</small>':''}</td><td>${show(r.party)}</td>
  <td><button type="button" class="journalName" aria-label="${esc(r.name)} ${cash(r.amount)} 상세 보기">${esc(r.name)}</button>
  ${parts?`<button type="button" data-parts="${i}" aria-expanded="false" class="orderToggle">주문 ${r.parts.length}건 ${ico('drop',13)}</button>`:''}</td>
- <td>${number(r.price)}</td><td>${number(r.qty)}</td><td>${wonDigits(r.amount)}</td><td>${esc(r.note)}</td>
+ <td>${number(r.price)}</td><td>${number(r.qty)}</td><td class="journalAmount">${wonDigits(r.amount)}</td><td>${esc(r.note)}</td>
  </tr>`
 }
 function toggleJournal(){
@@ -338,7 +345,7 @@ function wireJournal(){
   const incoming=sum(rows.filter(r=>r.flow==='세입')),outgoing=sum(rows.filter(r=>r.flow==='세출'))
   const selected=!!(journal.month||journal.flow||journal.code||journal.line||journal.q)
   const top=[['세입 합계',incoming],['세출 합계',outgoing],...(selected?[['차액',incoming-outgoing]]:[]),['전체 계좌 잔액',received()-paid()]]
-  $('#journalTotals').innerHTML=top.map(([k,v],n)=>'<div><small>'+(selected&&n<3?'조회 ':'')+k+'</small><b class="'+(v<0?'deficit':'')+'">'+cash(v)+'</b></div>').join('')
+  $('#journalTotals').innerHTML=top.map(([k,v],n)=>'<div><small>'+ico(n===0?'plus':n===1?'trend':k==='차액'?'list':'bank',16)+(selected&&n<3?'조회 ':'')+k+'</small><b class="'+(v<0?'deficit':'')+'">'+cash(v)+'</b></div>').join('')
   $('#journalCount').textContent=(selected?'조회 '+rows.length+'건 / ':'')+'전체 '+all.length+'건'
   const i=year.items.findIndex(x=>x.id===journal.line&&!x.archived)
   $('#journalAdd').dataset.act=i>=0?'lineExpense:'+i:'add:money'
@@ -494,21 +501,28 @@ function itemOptions(r){
 function prepList(){
  popup('집행 준비',`<div class="grid">${notice('기안 중인 건을 열어 결재를 확인하고 실제 결제 후 같은 건을 전환합니다.')}${year.preps.map((r,i)=>`<div class="entry"><b>${esc(r.name)} · ${cash(r.amount)}</b><p>${esc(r.date+' · '+(approvalIssue(r)||'사전결재 확인')+' · '+(r.approval||'번호 미등록'))}</p><div class="links">${btn('prep:'+i,'열기','btn primary')}${btn('cancelPrep:'+i,'예정 취소')}</div></div>`).join('')||tip('준비 중인 지출이 없습니다.')}${btn('add:money','지출 준비·등록')}</div>`,'wide')
 }
-function expenseEditor(i,event,copy={},prepIndex){
+function expenseEditor(i,event,copy={},prepIndex,scan){
  const old=expenses[i],prep=year.preps[prepIndex]
  const r=old||prep||copy,baseEvent=r.event??event??-1
  const existing=!!(old||prep)
  const usedFields=new Set(existing?['name','date','type','item','official','page','plan','category']:[])
  staged={files:[],approvalFiles:[]}
+ if(scan)usedFields.add('date')
  const modes=old?['결제 확인','누락 실거래']:['집행 준비','결제 확인','누락 실거래']
  const startMode=old?old.mode||'결제 확인':prep&&!approvalIssue(prep)?'결제 확인':'집행 준비'
- const body=eventSelect(baseEvent)+(!existing?'<div id="savedPrep"></div>':'')+
-  cols2(choice('mode','기록 단계',modes,startMode),choice('category','지출 유형',kinds,r.category||guessCategory(r.name||'',r.type)))+
-  input('name','지출명',r.name,'text','maxlength="140"')+
-  cols2(when('date','결제일 · 준비 중에는 예정일',r.date),amount('amount','결제액 (원) · 준비 중에는 예정액',r.amount,true))+
-  cols2(choice('type','정산 세목',[['','선택'],...moneyTypes],r.type),choice('item','운영 항목 · 가용액',itemOptions(r),r.item))+
-  expenseBreakdown(r)+
-  cols2(choice('method','지급 방법',[['','선택'],'카드','계좌이체','기타'],r.method),opt('official','관련 공문 번호 (행사·계획 등)',r.official))+recentOfficial()+
+ const title=input('name','지출명',r.name,'text','maxlength="140"')
+ const category=choice('category','지출 유형',kinds,r.category||guessCategory(r.name||'',r.type))
+ const method=choice('method','지급 방법',[['','선택'],'카드','계좌이체','기타'],r.method)
+ const official=opt('official','관련 공문 번호 (행사·계획 등)',r.official)
+ const classification=cols2(choice('type','정산 세목',[['','선택'],...moneyTypes],r.type),choice('item','운영 항목 · 가용액',itemOptions(r),r.item))
+ const body=(scan?
+  bankOrigin(scan)+bankPrepOptions(scan,prepIndex)+
+   '<input type="hidden" name="mode" value="결제 확인"><input type="hidden" name="date" value="'+esc(scan.row.date)+'"><input type="hidden" name="amount" value="'+scan.row.amount+'">'+
+   cols2(eventSelect(baseEvent),title)+classification+cols2(category,method):
+  eventSelect(baseEvent)+(!existing?'<div id="savedPrep"></div>':'')+
+   cols2(choice('mode','기록 단계',modes,startMode),category)+title+
+   cols2(when('date','결제일 · 준비 중에는 예정일',r.date),amount('amount','결제액 (원) · 준비 중에는 예정액',r.amount,true))+
+   classification+expenseBreakdown(r)+cols2(method,official)+recentOfficial())+
   `<section class="approval grid"><div class="line"><h3>이 건의 사전 내부기안</h3><span id="approvalCheck" aria-live="polite"></span></div>`+
   cols2(opt('approval','내부기안 공문번호',r.approval,'text','placeholder="기관명-문서번호"'),choice('approved','결재 상태',['미상신','결재 중','결재 완료','반려','취소'],r.approved))+
   cols2(opt('approvedOn','결재 완료일',r.approvedOn,'date'),amount('ceiling','승인액 (원) · 선택',r.ceiling))+
@@ -516,12 +530,28 @@ function expenseEditor(i,event,copy={},prepIndex){
   '<div id="exception">'+input('exception','이미 지급한 건의 기안 누락 사유',r.exception)+'</div>'+
   '<div id="reconfirm">'+choice('reconfirm','변경한 조건이 결재 범위에 포함되나요?',['재확인 필요','확인함'],'재확인 필요')+'</div>'+
   '<details><summary>결재 자료 보관 · 내부용</summary>'+linked(r.approvalFiles)+picker('결재 문서','approvalFiles')+'</details></section>'+
-  '<div id="paymentProof">'+picker('영수증 또는 이체확인증','files','proof')+'</div>'+
+  (scan?expenseBreakdown(r)+'<details class="bankBasis"><summary>근거 계획서 · 관련 공문</summary><div class="grid">'+official+recentOfficial():
+   '<div id="paymentProof">'+picker('영수증 또는 이체확인증','files','proof')+'</div>')+
   cols2(planSelect(r.plan),opt('page','계획서 쪽·절·표',r.page))+
+  (scan?'</div></details><details><summary>영수증 · 이체확인증</summary><div id="paymentProof">'+picker('영수증 또는 이체확인증','files','proof')+'</div></details>':'')+
   '<details class="grid"><summary>정산 배분 · 차액 · 메모</summary>'+cols2(amount('included','정산 포함액 (공란은 순지출)',r.included),opt('reason','정산 차액 근거',r.reason))+note(r)+'</details>'
- popup(old?'지출 수정':prep?'집행 준비 및 결제 전환':'지출 등록',form(body,'저장',btn('prepNote','기안용 요약 저장')),'wide')
+ popup(scan?'통장에서 지출 등록':old?'지출 수정':prep?'집행 준비 및 결제 전환':'지출 등록',form(body,'저장',scan?bankBack():btn('prepNote','기안용 요약 저장')),scan?'wide bankPost':'wide')
  const f=getForm(),field=k=>val(f,k)
- wireBreakdown(f)
+ if(scan){
+  $('#backToScan').onclick=scan.back
+  const pick=field('bankPrep')
+  if(pick)pick.onchange=()=>{
+   if(!pick.value){if(prep)pick.value=String(prepIndex);return}
+   const index=pick.value==='new'?undefined:+pick.value
+   if(index===undefined&&!prep)return
+   if((f.dataset.edited||staged.files.length||staged.approvalFiles.length)&&!confirm('준비 건을 바꾸면 이 화면에서 아직 저장하지 않은 입력은 사라집니다. 바꿀까요?')){
+    pick.value=prep?String(prepIndex):'new';return
+   }
+   scan.expense(index)
+  }
+  const hint=$('#costFields>small')
+  if(hint)hint.textContent='단가와 수량을 입력하면 통장 결제액과 일치하는지 확인합니다.'
+ }else wireBreakdown(f)
  wireOfficial(f)
  const proposal=(key,value)=>{if(!usedFields.has(key))field(key).value=value??''}
  function suggest(){
@@ -546,6 +576,10 @@ function expenseEditor(i,event,copy={},prepIndex){
    d.party=d.party?.trim()||''
    for(const k of ['name','approval','official','sequence','reason','exception'])d[k]=d[k]?.trim()||''
    d.event=+d.event;d.plan=plans[d.plan]?+d.plan:-1;d.amount=+d.amount;d.included=d.included===''?null:+d.included
+   if(scan){
+    delete d.bankPrep
+    Object.assign(d,{date:scan.row.date,time:scan.row.time,amount:scan.row.amount,mode:'결제 확인',bankKey:scan.row.key})
+   }
    const line=year.items.find(v=>v.id===d.item)
    if(line?.code)d.type=line.code
    const changed=existing&&r.approved==='결재 완료'&&['event','name','method','category','type','date','item','amount','ceiling','approval','approvedOn','plan','page'].some(k=>String(r[k]??'')!==String(d[k]??''))
@@ -565,6 +599,8 @@ function expenseEditor(i,event,copy={},prepIndex){
  if(!existing)suggest()
  f.addEventListener('input',e=>{
   const k=e.target.name
+  if(scan&&k==='bankPrep')return
+  if(scan&&k){f.dataset.edited='yes';f.querySelector('.error').textContent=''}
   if(k==='event')suggest()
   else if(k)usedFields.add(k)
   if(k==='item'){
@@ -587,9 +623,22 @@ function expenseEditor(i,event,copy={},prepIndex){
   update()
  })
  field('event').onchange=()=>{suggest();update()}
- update();field('event').focus({preventScroll:true})
+ update();(field('bankPrep')||field('event')).focus({preventScroll:true})
  handle(async()=>{
   let d=collect();const status=approvalIssue(d)
+  if(scan){
+   if(!scan.valid())return error('이미 처리했거나 다시 확인할 거래입니다. 대조 화면에서 확인하세요.')
+   if(field('bankPrep')&&!field('bankPrep').value)return error('날짜·금액이 같은 준비 건을 확인하고 기존 기안 또는 새 지출을 선택하세요.')
+   if(prep&&year.preps[prepIndex]!==prep)return error('선택한 집행 준비 건을 다시 확인하세요.')
+   if(status){
+    const focus=d.needsRecheck?'reconfirm':status==='당일 사전결재 근거 필요'?'sequence':
+     status==='승인액 초과'?'ceiling':!d.approval?'approval':d.approved!=='결재 완료'?'approved':
+     !d.approvedOn||status==='사후결재'||status==='미래 결재일'?'approvedOn':'approval'
+    field(focus).focus({preventScroll:true})
+    field(focus).scrollIntoView({block:'center'})
+    return error(status+' · 이 거래의 사전 내부기안을 확인하세요.')
+   }
+  }
   if(!d.name||!d.amount)return error('지출명과 금액을 입력하세요.')
   if(d.unitCost||d.quantity){
    if(!(+d.unitCost>0&&+d.quantity>0)||+d.unitCost*(+d.quantity)!==d.amount){
@@ -606,7 +655,7 @@ function expenseEditor(i,event,copy={},prepIndex){
   if(d.amount<(r.refund||0)||d.included!=null&&d.included>d.amount-(r.refund||0))return error('환불·정산 포함액이 실지출을 초과합니다.')
   if(d.item&&year.items.find(v=>v.id===d.item)?.code!==d.type&&d.mode!=='집행 준비')return error('운영 항목의 정산 세목을 먼저 연결하세요.')
   const paidMode=d.mode!=='집행 준비'
-  if(paidMode&&!old&&expenses.some(x=>x.name===d.name&&x.date===d.date&&x.amount===d.amount)&&!confirm('같은 결제일·지출명·금액이 있습니다. 별도 결제인가요?'))return
+  if(paidMode&&!old&&expenses.some(x=>x.name===d.name&&x.date===d.date&&x.amount===d.amount&&(!scan||!x.time||x.time===d.time))&&!confirm('같은 결제일·지출명·금액이 있습니다. 별도 결제인가요?'))return
   if(staged.files.some(f=>docs.some(t=>t.file.hash===f.hash)))return error('이미 있는 증빙입니다. 증빙자료에서 기존 파일을 연결하세요.')
   if(old&&(r.amount!==d.amount||r.type!==d.type||r.included!==d.included))d.split=null
   d.approvalFiles=[...(r.approvalFiles||[]),...staged.approvalFiles]
@@ -631,7 +680,7 @@ function expenseEditor(i,event,copy={},prepIndex){
     }
   }
   if(view==='money'&&sheetFocus)sheetFocus=accountLine(d)
-  filter='';return commit('지출을 기록했습니다.')
+  filter='';return scan?scan.finish('지출 등록'):commit('지출을 기록했습니다.')
  })
 }
 
